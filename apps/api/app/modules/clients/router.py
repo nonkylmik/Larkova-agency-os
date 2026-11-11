@@ -293,6 +293,7 @@ async def list_access(
         ClientAccess, Depends(client_access_management(Permission.CLIENT_ACCESS_READ))
     ],
 ) -> list[schemas.AccessEntry]:
+    await _load_client(db, access)  # the database must also confirm directory visibility
     org_id = access.auth.context.principal.organization_id
     rows = (
         await db.execute(
@@ -356,6 +357,7 @@ async def grant_access(
 ) -> schemas.AccessEntry:
     if Permission.CLIENT_ACCESS_MANAGE not in access.auth.permissions:
         raise ForbiddenError()
+    await _load_client(db, access)  # the database must also confirm directory visibility
     member = await _target_member(db, access.auth, user_id)
     org_id = access.auth.context.principal.organization_id
     existing = await db.scalar(
@@ -412,6 +414,7 @@ async def revoke_access(
 ) -> Response:
     if Permission.CLIENT_ACCESS_MANAGE not in access.auth.permissions:
         raise ForbiddenError()
+    await _load_client(db, access)  # the database must also confirm directory visibility
     member = await _target_member(db, access.auth, user_id)
     result = await db.execute(
         delete(ClientAccessGrant).where(

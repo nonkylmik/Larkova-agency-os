@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from sqlalchemy import CheckConstraint, DateTime, Index, String, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -13,6 +13,9 @@ from app.database.base import Base, uuid_pk
 
 class AuditLog(Base):
     __tablename__ = "audit_logs"
+    # Never INSERT ... RETURNING: pre-authentication rows (organization NULL) are, by
+    # design, invisible to the SELECT policy, and RETURNING would require visibility.
+    __mapper_args__: ClassVar[dict[str, Any]] = {"eager_defaults": False}
     __table_args__ = (
         CheckConstraint(
             "actor_kind IN ('user', 'system', 'agent', 'unauthenticated')", name="actor_kind"

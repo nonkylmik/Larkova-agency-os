@@ -37,7 +37,6 @@ TENANT_TABLES: tuple[str, ...] = (
     "audit_logs",
 )
 
-# Tables whose forced RLS the startup/readiness check verifies. Filled with
-# TENANT_TABLES when the RLS migration (0003, M1 stage 4) lands; a catalog test
-# then requires the two lists to be identical.
-RLS_ENFORCED_TABLES: tuple[str, ...] = ()
+# Tables whose forced RLS the startup/readiness check verifies (migration 0004).
+# A catalog test requires this to equal TENANT_TABLES.
+RLS_ENFORCED_TABLES: tuple[str, ...] = TENANT_TABLES
