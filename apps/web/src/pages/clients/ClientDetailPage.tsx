@@ -125,8 +125,11 @@ function AccessCard({ clientId, manage }: { clientId: string; manage: boolean })
   const grant = useMutation({ mutationFn: () => clientsService.grantAccess(clientId, userId, role), onSuccess: refresh });
   const revoke = useMutation({ mutationFn: (target: string) => clientsService.revokeAccess(clientId, target), onSuccess: refresh });
 
+  // Offer only active members who do not already have access to this client.
+  const hasAccess = new Set((entries.data ?? []).map((entry) => entry.user_id));
   const candidates = (members.data ?? []).filter(
-    (m) => m.role !== "owner" && m.user_id !== session?.user.id && m.user_status === "active",
+    (m) =>
+      m.role !== "owner" && m.user_id !== session?.user.id && m.user_status === "active" && !hasAccess.has(m.user_id),
   );
 
   return (

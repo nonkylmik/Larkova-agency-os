@@ -138,8 +138,9 @@ function MembersCard({ manage }: { manage: boolean }) {
               const self = m.user_id === session?.user.id;
               const editable = manage && !self && (m.role !== "owner" || session?.role === "owner");
               return (
-                <li key={m.user_id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate">
+                <li key={m.user_id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 text-sm">
+                  {/* Full-width identity line on phones; one row with the controls from sm up. */}
+                  <span className="min-w-0 basis-full truncate sm:basis-0 sm:flex-1">
                     {m.display_name} <span className="text-muted-foreground">· {m.email}</span>
                   </span>
                   {!m.activated && <Badge variant="warning">Pending setup</Badge>}

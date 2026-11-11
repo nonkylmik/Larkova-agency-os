@@ -57,7 +57,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="border-t px-5 py-4">
         <p className="text-xs font-medium text-muted-foreground">Intelligent Growth. Engineered.</p>
-        <p className="mt-1 text-[11px] text-muted-foreground/60">Milestone M0 · Foundation</p>
+        <p className="mt-1 text-[11px] text-muted-foreground/60">Milestone M1 · Identity &amp; access</p>
       </div>
     </div>
   );

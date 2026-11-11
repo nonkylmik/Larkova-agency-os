@@ -77,3 +77,27 @@ describe("dashboard", () => {
     }
   });
 });
+
+describe("recent activity", () => {
+  it("shows readable audit entries with the acting member's name", async () => {
+    mockApi({
+      ...healthyApi,
+      "GET /api/v1/members": {
+        status: 200,
+        body: [{ user_id: "u-1", email: "olivia@example.com", display_name: "Olivia Owner", role: "owner",
+                 user_status: "active", activated: true }],
+      },
+      "GET /api/v1/audit-logs": {
+        status: 200,
+        body: [{ id: "a1", occurred_at: "2026-11-11T02:00:00Z", actor_kind: "user", actor_id: "u-1",
+                 on_behalf_of_user_id: null, action: "brand_profile.update", resource: null, target_id: null,
+                 client_id: null, outcome: "success", access_basis: "owner", request_id: "r", metadata: {} }],
+      },
+    });
+    renderApp();
+
+    const list = await screen.findByRole("list", { name: "Activity list" });
+    expect(within(list).getByText("Brand profile updated")).toBeVisible();
+    expect(await within(list).findByText("Olivia Owner · via owner")).toBeVisible();
+  });
+});

@@ -7,7 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { can, useSession } from "@/hooks/use-session";
 import { clientsKey } from "@/hooks/query-keys";
-import { auditService, clientsService } from "@/services/clients";
+import { auditService, clientsService, membersService } from "@/services/clients";
 
 function PanelIcon({ icon: Icon }: { icon: typeof Building2 }) {
   return (
@@ -53,6 +53,28 @@ export function ClientOverviewPanel() {
   );
 }
 
+const ACTION_LABELS: Record<string, string> = {
+  "org.bootstrap": "Organization created",
+  "auth.login": "Signed in",
+  "auth.logout": "Signed out",
+  "auth.setup": "Account activated",
+  "auth.password_change": "Password changed",
+  "auth.setup_link_issued": "Setup link issued",
+  "session.rotated": "Session renewed after a permission change",
+  "session.revoked": "Sessions ended",
+  "user.create": "Member added",
+  "user.disable": "Member disabled",
+  "user.enable": "Member re-enabled",
+  "membership.role_change": "Member role changed",
+  "client.create": "Client created",
+  "client.update": "Client updated",
+  "client.archive": "Client archived",
+  "client.access": "Client accessed",
+  "brand_profile.update": "Brand profile updated",
+  "client_access.grant": "Client access granted",
+  "client_access.revoke": "Client access revoked",
+};
+
 /** Real data (M1): the organization's audit trail, for holders of audit:read. */
 export function RecentActivityPanel() {
   const session = useSession().data;
@@ -62,6 +84,16 @@ export function RecentActivityPanel() {
     queryFn: ({ signal }) => auditService.recent(8, signal),
     enabled: allowed,
   });
+  const members = useQuery({
+    queryKey: ["members"],
+    queryFn: ({ signal }) => membersService.list(signal),
+    enabled: allowed && can(session, "members:read"),
+  });
+  const names = new Map((members.data ?? []).map((m) => [m.user_id, m.display_name]));
+  const actorName = (kind: string, id: string | null) =>
+    kind === "user" ? (id && names.get(id)) || "A member"
+      : kind === "system" ? "System"
+        : kind === "unauthenticated" ? "Someone (not signed in)" : "An agent";
 
   return (
     <Card aria-label="Recent activity">
@@ -83,7 +115,13 @@ export function RecentActivityPanel() {
           <ul className="divide-y text-sm" aria-label="Activity list">
             {activity.data.map((entry) => (
               <li key={entry.id} className="flex items-center gap-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{entry.action}</span>
+                <span className="min-w-0 flex-1" title={entry.action}>
+                  <span className="block truncate text-sm">{ACTION_LABELS[entry.action] ?? entry.action}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {actorName(entry.actor_kind, entry.actor_id)}
+                    {entry.access_basis ? ` · via ${entry.access_basis}` : ""}
+                  </span>
+                </span>
                 <Badge variant={entry.outcome === "success" ? "success" : "warning"}>{entry.outcome}</Badge>
                 <time className="text-xs tabular-nums text-muted-foreground" dateTime={entry.occurred_at}>
                   {new Date(entry.occurred_at).toLocaleString()}
