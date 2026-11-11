@@ -8,7 +8,8 @@ AI employees (research, strategy, creative, content, advertising, analytics and 
 do the agency's work under human supervision, across multiple clients, from one
 central dashboard.
 
-> **Current status: Milestone M1 (authentication, RBAC and client management).** Implemented:
+> **Current status: Milestone M1 (authentication, RBAC and client management) accepted on
+> 2026-11-11; the next milestone (M2a) is not yet authorized.** Implemented:
 > sign-in with server-side sessions, one-time setup links, organization members and roles,
 > clients with brand profiles and per-client access grants, an append-only audit log, and client
 > data isolation enforced by PostgreSQL row-level security as well as the API.

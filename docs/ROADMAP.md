@@ -41,8 +41,8 @@ not an impressive demo.
 | Milestone | Objective | Depends on | Status |
 | --- | --- | --- | --- |
 | **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
-| **M1** | Authentication, RBAC and client management | M0 | Implemented in 6 tested stages; awaiting owner acceptance |
-| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started |
+| **M1** | Authentication, RBAC and client management | M0 | Complete (owner accepted 2026-11-11; commit `5ed42ad`) |
+| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started; M2a not yet authorized |
 | **M3** | COO and first specialized AI employees | M2 | Not started |
 | **M4** | Marketing and creative production | M3 | Not started |
 | **M5** | Campaign management and approvals | M4 | Not started |
@@ -83,6 +83,34 @@ and reports its health.
 - Generated API types for the frontend (OpenAPI → TypeScript) in `packages/shared-types`.
 
 **Exit criteria:** authenticated, authorised, client-scoped CRUD with isolation tests passing.
+
+### M1 acceptance (2026-11-11)
+
+**Accepted by the owner.** Accepted implementation commit: `5ed42ad` on branch
+`feature/m1-identity-access` (nine implementation stages after the ADR commit `92f6fe8`). Not yet
+pushed or merged to `main`.
+
+Verification evidence at acceptance: gitleaks clean on all committed history; Docker stack rebuilt
+without cache, with dependency recovery verified for both fresh and stale web containers; backend
+190/190 tests passing against real PostgreSQL and Redis; frontend 35/35 tests passing on the host
+and in the container; migrations (down/up cycle, no model drift), readiness, API contract and
+production builds passing; no vulnerabilities in production dependencies.
+
+**Conditions that remain in force:**
+
+1. Two-factor authentication must be implemented before real client data enters staging.
+2. HTTP security headers must be verified before external staging deployment.
+3. The moderate `minimatch` advisory (development tooling only, via ESLint and
+   typescript-eslint) is accepted temporarily. It must stay out of production dependencies and
+   the browser bundle, no high or critical vulnerabilities are accepted, dependency monitoring
+   stays enabled, and it is reassessed when a compatible upstream fix is released. ESLint is not
+   downgraded to clear it.
+4. GitHub CI and Dependabot activation remain unverified until the repository is pushed and
+   configured on GitHub.
+5. Minor UI items remain recorded for future work: client rename UI, a dedicated audit-log page,
+   and wrapping of busy mobile member rows.
+
+M1 acceptance does not authorize M2a, or any push, merge or deployment.
 
 ## M2 — Task system, execution records, AI provider gateway and agent runtime
 
@@ -168,3 +196,4 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | ADR-006 Amendment 1 (owner decision): owners/admins see the client directory; client data still requires a grant or the owner rule. |
 | 2026-11-11 | M1 review decisions: restrict access-assignment visibility in the app and RLS (ADR-006 Amendment 2); 404 for no client authorization, 403 for a missing operation permission (ADR-005 Amendment 1); 2FA remains a hard prerequisite before real client data enters staging; HTTP security headers are a hard prerequisite before external staging deployment; the TypeScript 6 workaround for the OpenAPI generator is not accepted as permanent (options under review). |
 | 2026-11-11 | TypeScript pinned to exactly 5.9.3 (Option A); the npm `overrides` workaround for `openapi-typescript` is removed. `openapi-typescript` and `openapi-fetch` stay (ADR-007 unchanged). Upgrade once the generator supports TypeScript 6/7. |
+| 2026-11-11 | **M1 accepted** by the owner at commit `5ed42ad`, with five standing conditions (see "M1 acceptance"). M2a is not yet authorized; it is planned and reviewed separately. |

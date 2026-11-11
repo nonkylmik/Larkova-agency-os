@@ -36,7 +36,14 @@ prospects, and anything that incurs cost.
 
 ## Current milestone
 
-**M1: Authentication, RBAC and client management** (implemented; awaiting owner acceptance). See [docs/ROADMAP.md](docs/ROADMAP.md) for the sequence and exit criteria.
+**M1: Authentication, RBAC and client management** is **accepted and completed** (owner
+acceptance 2026-11-11; accepted implementation commit `5ed42ad` on `feature/m1-identity-access`,
+not yet merged to `main`). The conditions carried forward from M1 remain binding; see
+[docs/ROADMAP.md](docs/ROADMAP.md#m1-acceptance-2026-11-11).
+
+**No milestone is currently authorized.** M2a must be planned and reviewed with the owner, and
+explicitly approved, before any implementation starts. See [docs/ROADMAP.md](docs/ROADMAP.md)
+for the sequence and exit criteria.
 
 **Sequencing rule:** no AI agent runtime or AI employee is built before identity/permissions
 and client context (M1) and the task system with execution records (M2a) exist.
