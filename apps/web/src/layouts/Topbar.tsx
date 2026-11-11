@@ -1,0 +1,59 @@
+import { Menu } from "lucide-react";
+import { useLocation } from "react-router";
+
+import { findNavItem } from "@/app/navigation";
+import { StatusDot, type StatusTone } from "@/components/StatusDot";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { useOverallStatus, useSystemInfo, type OverallStatus } from "@/hooks/use-system";
+
+const statusDisplay: Record<OverallStatus, { tone: StatusTone; label: string; short: string }> = {
+  checking: { tone: "neutral", label: "Checking status…", short: "Checking" },
+  operational: { tone: "ok", label: "All systems operational", short: "Operational" },
+  degraded: { tone: "warning", label: "Degraded", short: "Degraded" },
+  unreachable: { tone: "error", label: "API unreachable", short: "Offline" },
+};
+
+export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
+  const { pathname } = useLocation();
+  const title = findNavItem(pathname)?.label ?? "Larkova";
+  const status = statusDisplay[useOverallStatus()];
+  const environment = useSystemInfo().data?.environment;
+
+  return (
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur sm:px-6">
+      <Button
+        variant="ghost"
+        size="icon"
+        className="lg:hidden"
+        onClick={onOpenMenu}
+        aria-label="Open navigation"
+      >
+        <Menu aria-hidden="true" />
+      </Button>
+
+      <p className="truncate text-sm font-medium text-muted-foreground">
+        <span className="hidden sm:inline">Larkova Agency OS / </span>
+        <span className="text-foreground">{title}</span>
+      </p>
+
+      <div className="ml-auto flex items-center gap-2">
+        {environment && environment !== "production" && (
+          <Badge variant="accent" className="hidden capitalize sm:inline-flex">
+            {environment}
+          </Badge>
+        )}
+        <span
+          role="status"
+          className="inline-flex items-center gap-2 rounded-full border bg-surface px-3 py-1 text-xs font-medium"
+        >
+          <StatusDot tone={status.tone} />
+          <span className="sm:hidden" aria-hidden="true">
+            {status.short}
+          </span>
+          <span className="sr-only sm:not-sr-only">{status.label}</span>
+        </span>
+      </div>
+    </header>
+  );
+}

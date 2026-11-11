@@ -1,0 +1,58 @@
+[project]
+name = "larkova-api"
+version = "0.1.0"
+description = "Larkova Agency OS — backend API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.162,<1.0",
+    "uvicorn[standard]>=0.54,<1.0",
+    "pydantic>=2.14,<3.0",
+    "pydantic-settings>=2.16,<3.0",
+    "sqlalchemy[asyncio]>=2.1,<2.2",
+    "asyncpg>=0.32,<1.0",
+    "alembic>=1.20,<2.0",
+    "redis>=8.1,<9.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.16,<3.0",
+    "pytest>=9.2,<10.0",
+    "ruff>=0.17,<0.18",
+]
+
+[tool.uv]
+# This is an application, not a distributable library.
+package = false
+
+# --- Ruff --------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "B",        # bugbear
+    "UP",       # pyupgrade
+    "S",        # bandit (security)
+    "SIM",      # simplify
+    "ASYNC",    # async pitfalls
+    "RUF",      # ruff-specific
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]  # assert and dummy credentials are fine in tests
+
+# --- Pytest ------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: requires running PostgreSQL and Redis (set LARKOVA_INTEGRATION_TESTS=1)",
+]
+filterwarnings = ["error::DeprecationWarning:app.*"]

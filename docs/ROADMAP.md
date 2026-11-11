@@ -1,0 +1,153 @@
+# Larkova Agency OS — Development Roadmap
+
+> Owner: project owner (final decision authority).
+> Status of this document: **approved sequence**; changes require owner approval
+> and an update to this file.
+
+## Guiding rule
+
+**No AI employee is built before the platform can safely run one.**
+
+An agent runtime needs four things to exist first:
+
+1. **Identity and permissions**: who is acting, and what they are allowed to do (M1).
+2. **Client context**: which client's data an action belongs to, with isolation enforced (M1).
+3. **A task system**: durable, queued, retryable units of work with state (M2, first).
+4. **Execution records**: every run, tool call, token and cost recorded and auditable (M2, first).
+
+Only after these are in place does Larkova get a model gateway and runtime (rest of M2),
+and only after that does it get AI employees (M3+), **one department at a time**.
+
+The first major technical achievement is a reliably running infrastructure (M0),
+not an impressive demo.
+
+## Standing rules (owner-approved 2026-11-11)
+
+- **Security in every milestone.** Each milestone defines its own security requirements
+  and ships tests for them. M7 is external review and hardening, not where security starts.
+- **Staging before live advertising.** A staging environment must exist before any live
+  advertising account is connected or any external campaign execution is enabled (M5).
+
+## Milestone sequence
+
+| Milestone | Objective | Depends on | Status |
+| --- | --- | --- | --- |
+| **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
+| **M1** | Authentication, RBAC and client management | M0 | Not started |
+| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started |
+| **M3** | COO and first specialized AI employees | M2 | Not started |
+| **M4** | Marketing and creative production | M3 | Not started |
+| **M5** | Campaign management and approvals | M4 | Not started |
+| **M6** | Sales and lead generation | M5 | Not started |
+| **M7** | Cloud deployment and security hardening | M6 | Not started |
+| **M8** | First commercial pilot | M7 | Not started |
+
+A milestone starts only when the previous milestone's exit criteria are met and
+the owner has approved starting it.
+
+---
+
+## M0 — Project foundation
+
+**Goal:** a reproducible, documented, tested monorepo where every service starts
+and reports its health.
+
+- Monorepo structure, governance (`AGENTS.md`, `CLAUDE.md`), architecture docs and ADRs.
+- FastAPI backend: configuration, logging, error handling, DB and Redis connectivity,
+  Alembic, health/readiness/system-info endpoints.
+- React dashboard shell: routing, layout, live system status, honest placeholders.
+- Docker Compose: web, api, migrate, PostgreSQL, Redis with health checks.
+- CI: lint, format, type-check, tests, build, secret and dependency scanning.
+
+**Exit criteria:** the acceptance checklist in the M0 brief, verified by running the checks.
+
+## M1 — Authentication, RBAC and client management
+
+**Goal:** know *who* is acting and *on whose behalf*, and enforce it.
+
+- Users, roles, permissions; secure password hashing; session/token strategy (ADR required).
+- Role-based authorization enforced in the API layer, not only the UI.
+- Clients and brand profiles (CRUD), with every client-scoped table carrying `client_id`.
+- Client data isolation enforced in the repository/query layer and covered by tests
+  that prove one client's data cannot be read through another client's context.
+- Audit log foundation: append-only record of security-relevant actions.
+- Frontend: login, protected routes, client list and detail pages.
+- Generated API types for the frontend (OpenAPI → TypeScript) in `packages/shared-types`.
+
+**Exit criteria:** authenticated, authorised, client-scoped CRUD with isolation tests passing.
+
+## M2 — Task system, execution records, AI provider gateway and agent runtime
+
+M2 is split into ordered phases. **Each phase must be complete before the next starts.**
+
+### M2a — Task system and execution records (no AI)
+
+- Tasks and task events (state machine: queued → running → succeeded / failed / cancelled,
+  plus awaiting-approval).
+- Background worker with a Redis-backed queue (library chosen via ADR), retries,
+  idempotency keys and timeouts.
+- Execution records: agent runs, steps and tool calls, with inputs/outputs stored.
+- Usage and cost ledger (tokens, provider cost, per client and per task).
+- Proven with deterministic, non-AI test tasks.
+
+### M2b — AI provider gateway
+
+- Provider-agnostic interface (OpenAI, Anthropic, others interchangeable).
+- Credentials resolved from secrets management, never from code or the database in plaintext.
+- Rate limiting, timeouts, retries, structured output validation.
+- Every call writes to the cost ledger.
+
+### M2c — Agent runtime
+
+- Agent definitions (versioned, declarative) loaded from `agents/` via the registry.
+- Runtime executes an agent as a task: context assembly → model call → tool calls → result.
+- Tool permission enforcement: an agent can only call tools its definition and the
+  client's configuration allow.
+- Human approval checkpoints for any externally visible action.
+- Evaluation harness for agent output quality.
+
+**Exit criteria:** a test agent runs end-to-end as a queued task, with full execution
+record, cost tracking, permission enforcement and an approval checkpoint.
+
+## M3 — COO and first specialized AI employees
+
+- COO agent: decomposes a client objective into tasks and routes them to departments.
+- First departments (proposed: Research and Strategy), built and evaluated one at a time.
+- Workforce page shows real agent definitions, runs and status.
+
+## M4 — Marketing and creative production
+
+- Content and Creative departments; creative asset storage; brand-profile grounding.
+- Creative Studio page: briefs, drafts, revisions, approval status.
+
+## M5 — Campaign management and approvals
+
+- Campaign planning entities; approval workflows for client-facing and spend-related actions.
+- Advertising integrations against **sandbox/test accounts only** until a staging
+  environment exists (standing rule). Live accounts and external campaign execution
+  require staging plus explicit owner approval.
+
+## M6 — Sales and lead generation
+
+- Leads, pipeline, prospect research. Any outreach requires explicit approval and
+  compliance with applicable law (e.g. GDPR, CAN-SPAM).
+
+## M7 — Cloud deployment and security hardening
+
+- Production infrastructure (provider chosen via ADR), managed PostgreSQL and Redis,
+  secrets manager, backups, monitoring, alerting.
+- Security review, penetration testing, incident response plan.
+
+## M8 — First commercial pilot
+
+- One pilot client under close human supervision, with clear success metrics.
+
+---
+
+## Decision log
+
+| Date | Decision |
+| --- | --- |
+| 2026-11-11 | Approved: staging environment before live ad accounts or external campaign execution. |
+| 2026-11-11 | Approved: security requirements and tests in every milestone (see `docs/architecture/SECURITY_ARCHITECTURE.md`). |
+| 2026-11-11 | M0 accepted by owner based on local verification; the GitHub Actions run on GitHub itself is still unverified. |

@@ -1,0 +1,9 @@
+# Normalise line endings so shell scripts and Docker builds behave the same
+# on Windows, macOS and Linux.
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
