@@ -5,6 +5,7 @@ from app.modules.audit.models import AuditLog
 from app.modules.auth.models import (
     Organization,
     OrganizationMembership,
+    PlatformBootstrap,
     User,
     UserSession,
     UserSetupToken,
@@ -19,6 +20,7 @@ __all__ = [
     "ClientAccessGrant",
     "Organization",
     "OrganizationMembership",
+    "PlatformBootstrap",
     "User",
     "UserSession",
     "UserSetupToken",

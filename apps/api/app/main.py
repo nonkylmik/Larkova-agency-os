@@ -18,6 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.core.origin import OriginValidationMiddleware
 from app.core.redis import create_redis_client
 from app.database.security import verify_database_security
 from app.database.session import create_engine, create_session_factory
@@ -64,14 +65,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     register_exception_handlers(app)
 
+    # Middleware is listed innermost first; RequestContextMiddleware ends up outermost.
+    app.add_middleware(OriginValidationMiddleware, allowed_origins=settings.app_allowed_origins)
     if settings.cors_allowed_origins:
         app.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_allowed_origins,
             allow_credentials=True,
             allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
-            expose_headers=[REQUEST_ID_HEADER],
+            allow_headers=["Content-Type", "X-CSRF-Token", REQUEST_ID_HEADER],
+            expose_headers=[REQUEST_ID_HEADER, "X-CSRF-Token"],
         )
     # Added last so it is the outermost middleware and wraps every response.
     app.add_middleware(RequestContextMiddleware)

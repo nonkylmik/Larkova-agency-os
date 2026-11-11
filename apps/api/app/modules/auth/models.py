@@ -106,3 +106,23 @@ class UserSetupToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PlatformBootstrap(Base):
+    """Global singleton recording that the first owner was bootstrapped.
+
+    Not tenant data (no RLS). Its primary key is fixed to 1, so a second bootstrap
+    fails atomically even under concurrent runs (ADR-004 bootstrap procedure).
+    """
+
+    __tablename__ = "platform_bootstrap"
+    __table_args__ = (CheckConstraint("id = 1", name="singleton"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    created_at: Mapped[datetime] = created_at()
