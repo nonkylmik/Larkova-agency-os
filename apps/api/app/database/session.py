@@ -18,6 +18,8 @@ def create_engine(settings: Settings) -> AsyncEngine:
     return create_async_engine(
         settings.database_url,
         pool_pre_ping=True,
+        # Never include bound values (credentials, personal data) in error messages.
+        hide_parameters=True,
         pool_size=5,
         max_overflow=10,
         connect_args={"timeout": settings.readiness_timeout_seconds},

@@ -181,3 +181,16 @@ RLS protects against **application bugs** (missing filters, wrong identifiers, w
 connection reuse). It does not protect against an attacker who can run arbitrary SQL as
 `larkova_app`, since such an attacker could set any context. That threat is addressed by input
 validation, no raw SQL from user input, least-privilege roles and secret management.
+
+## Amendment 1 (owner decision, 2026-11-11): client directory visibility
+
+ADR-005 lets organization admins create clients and manage client access, but §4 above hid
+`clients` rows from anyone without a grant or owner role, so admins could not see the clients
+they administer. Resolution:
+
+- Holders of `client_access:manage` (owners and admins) may see the **client directory**: the
+  `clients` row (id, name, slug, status), in both the application and the RLS policy on `clients`.
+- **Client data** (brand profiles and every later client-scoped table) still requires an explicit
+  grant or the owner rule. The directory rule never extends to client data tables.
+- Isolation tests cover both: an admin without a grant can list and manage a client's access,
+  but receives `404` and zero rows for its client data.

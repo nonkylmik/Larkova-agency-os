@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -17,6 +17,14 @@ _REPO_ROOT_ENV = _PARENTS[4] / ".env" if len(_PARENTS) > 4 else None
 Environment = Literal["development", "test", "staging", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 LogFormat = Literal["console", "json"]
+
+# Fixed database role names (ADR-006). Only their passwords are configuration.
+APP_DB_ROLE = "larkova_app"
+MIGRATOR_DB_ROLE = "larkova_migrator"
+
+
+class MissingCredentialError(RuntimeError):
+    """A component needed credentials that this process was not given."""
 
 
 class Settings(BaseSettings):
@@ -33,17 +41,36 @@ class Settings(BaseSettings):
     log_format: LogFormat = "console"
     cors_allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
 
+    # --- Browser-facing security (ADR-004) -----------------------------------
+    # Origins allowed to send state-changing requests (Origin/Referer validation).
+    app_allowed_origins: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["http://127.0.0.1:5173", "http://localhost:5173"]
+    )
+    # Public URL of the web app, used to build one-time setup links.
+    app_public_url: str = "http://127.0.0.1:5173"
+    session_cookie_secure: bool = True
+    session_idle_minutes: int = Field(default=30, ge=1, le=24 * 60)
+    session_absolute_hours: int = Field(default=12, ge=1, le=7 * 24)
+    login_max_failures_per_account: int = Field(default=5, ge=1)
+    login_max_failures_per_ip: int = Field(default=20, ge=1)
+    login_failure_window_minutes: int = Field(default=15, ge=1)
+
+    # --- PostgreSQL (ADR-006 roles) --------------------------------------------
     postgres_host: str = "127.0.0.1"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_db: str = "larkova"
+    # Bootstrap administrator: used only by `app.database.bootstrap` and test fixtures.
     postgres_user: str = "larkova"
-    postgres_password: SecretStr
+    postgres_password: SecretStr | None = None
+    # Migration role (owns the schema) and application role (owns nothing).
+    postgres_migrator_password: SecretStr | None = None
+    postgres_app_password: SecretStr
 
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
-    @field_validator("cors_allowed_origins", mode="before")
+    @field_validator("cors_allowed_origins", "app_allowed_origins", mode="before")
     @classmethod
     def _split_origins(cls, value: object) -> object:
         if isinstance(value, str):
@@ -55,21 +82,56 @@ class Settings(BaseSettings):
     def _upper_log_level(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
 
+    @field_validator("app_public_url")
+    @classmethod
+    def _strip_trailing_slash(cls, value: str) -> str:
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def _secure_cookies_outside_development(self) -> "Settings":
+        if not self.session_cookie_secure and self.app_env not in ("development", "test"):
+            raise ValueError("SESSION_COOKIE_SECURE=false is only allowed in development and test")
+        return self
+
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
 
     @property
-    def database_url(self) -> URL:
-        """SQLAlchemy URL for the async driver. Credentials are escaped correctly."""
+    def enforce_strict_startup(self) -> bool:
+        return self.app_env in ("staging", "production")
+
+    @property
+    def session_cookie_name(self) -> str:
+        # The __Host- prefix requires Secure, Path=/ and no Domain attribute.
+        return "__Host-larkova_session" if self.session_cookie_secure else "larkova_session"
+
+    def _url(self, username: str, password: SecretStr | None, purpose: str) -> URL:
+        if password is None:
+            raise MissingCredentialError(f"No database password configured for the {purpose} role")
         return URL.create(
             drivername="postgresql+asyncpg",
-            username=self.postgres_user,
-            password=self.postgres_password.get_secret_value(),
+            username=username,
+            password=password.get_secret_value(),
             host=self.postgres_host,
             port=self.postgres_port,
             database=self.postgres_db,
         )
+
+    @property
+    def database_url(self) -> URL:
+        """Application connection (role `larkova_app`)."""
+        return self._url(APP_DB_ROLE, self.postgres_app_password, "application")
+
+    @property
+    def migrator_database_url(self) -> URL:
+        """Migration connection (role `larkova_migrator`)."""
+        return self._url(MIGRATOR_DB_ROLE, self.postgres_migrator_password, "migration")
+
+    @property
+    def admin_database_url(self) -> URL:
+        """Bootstrap administrator connection. Never used by the running application."""
+        return self._url(self.postgres_user, self.postgres_password, "bootstrap admin")
 
 
 @lru_cache

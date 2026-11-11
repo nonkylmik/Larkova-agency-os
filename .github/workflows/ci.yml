@@ -44,8 +44,12 @@ jobs:
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: "5432"
       POSTGRES_DB: larkova_ci
+      # Bootstrap admin (service-container superuser): role bootstrap and test fixtures only.
       POSTGRES_USER: larkova_ci
       POSTGRES_PASSWORD: ci_only_not_a_secret
+      POSTGRES_MIGRATOR_PASSWORD: ci_migrator_only_not_a_secret
+      POSTGRES_APP_PASSWORD: ci_app_only_not_a_secret
+      SESSION_COOKIE_SECURE: "false"
       REDIS_URL: redis://127.0.0.1:6379/0
       LARKOVA_INTEGRATION_TESTS: "1"
     steps:
@@ -61,11 +65,15 @@ jobs:
         run: uv run ruff check .
       - name: Ruff format check
         run: uv run ruff format --check .
+      - name: Bootstrap database roles (ADR-006)
+        run: uv run python -m app.database.bootstrap
       - name: Migrations apply and reverse cleanly
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
           uv run alembic upgrade head
+      - name: Models match migrations
+        run: uv run alembic check
       - name: Pytest (unit + integration)
         run: uv run pytest
 

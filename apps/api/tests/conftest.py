@@ -16,7 +16,7 @@ def settings() -> Settings:
     return Settings(
         _env_file=None,  # type: ignore[call-arg]
         app_env="test",
-        postgres_password=TEST_DB_PASSWORD,
+        postgres_app_password=TEST_DB_PASSWORD,
         postgres_host="db.internal.example",
         redis_url="redis://cache.internal.example:6379/0",
         readiness_timeout_seconds=0.5,

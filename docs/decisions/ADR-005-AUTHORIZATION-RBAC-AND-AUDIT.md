@@ -31,7 +31,7 @@ with the code, and covered by tests. Custom, database-defined roles can be added
 | `owners:manage` (grant/revoke owner) | ✓ | | |
 | `clients:create` | ✓ | ✓ | |
 | `clients:archive` | ✓ | | |
-| `client_access:manage` (grant/revoke client access) | ✓ | ✓ | |
+| `client_access:manage` (grant/revoke client access; see the client directory, ADR-006 Amendment 1) | ✓ | ✓ | |
 | `audit:read` | ✓ | ✓ | |
 | Implicit access to all clients | ✓ ² | | |
 

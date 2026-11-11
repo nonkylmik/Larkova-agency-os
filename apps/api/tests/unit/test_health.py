@@ -7,11 +7,17 @@ from tests.conftest import TEST_DB_PASSWORD
 
 
 class FakeReadinessService:
-    def __init__(self, database: str, redis: str) -> None:
-        self._checks = DependencyChecks(database=database, redis=redis)  # type: ignore[arg-type]
+    def __init__(self, database: str, redis: str, database_security: str = "ok") -> None:
+        self._checks = DependencyChecks(
+            database=database,  # type: ignore[arg-type]
+            database_security=database_security,  # type: ignore[arg-type]
+            redis=redis,  # type: ignore[arg-type]
+        )
 
     async def check(self) -> ReadinessResponse:
-        ready = self._checks.database == "ok" and self._checks.redis == "ok"
+        ready = {self._checks.database, self._checks.database_security, self._checks.redis} == {
+            "ok"
+        }
         return ReadinessResponse(status="ready" if ready else "not_ready", checks=self._checks)
 
 
@@ -28,7 +34,10 @@ def test_readiness_ok_when_all_dependencies_ok(app: FastAPI, client: TestClient)
     response = client.get("/api/v1/health/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "checks": {"database": "ok", "redis": "ok"}}
+    assert response.json() == {
+        "status": "ready",
+        "checks": {"database": "ok", "database_security": "ok", "redis": "ok"},
+    }
     assert response.headers["cache-control"] == "no-store"
 
 
@@ -42,7 +51,7 @@ def test_readiness_503_when_database_unavailable(app: FastAPI, client: TestClien
     assert response.status_code == 503
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"database": "unavailable", "redis": "ok"},
+        "checks": {"database": "unavailable", "database_security": "ok", "redis": "ok"},
     }
 
 
@@ -54,7 +63,22 @@ def test_readiness_503_when_redis_unavailable(app: FastAPI, client: TestClient) 
     response = client.get("/api/v1/health/ready")
 
     assert response.status_code == 503
-    assert response.json()["checks"] == {"database": "ok", "redis": "unavailable"}
+    assert response.json()["checks"] == {
+        "database": "ok",
+        "database_security": "ok",
+        "redis": "unavailable",
+    }
+
+
+def test_readiness_503_when_database_security_fails(app: FastAPI, client: TestClient) -> None:
+    app.dependency_overrides[get_readiness_service] = lambda: FakeReadinessService(
+        "ok", "ok", database_security="unavailable"
+    )
+
+    response = client.get("/api/v1/health/ready")
+
+    assert response.status_code == 503
+    assert response.json()["checks"]["database_security"] == "unavailable"
 
 
 def test_readiness_with_unreachable_dependencies_leaks_nothing(client: TestClient) -> None:
@@ -64,7 +88,11 @@ def test_readiness_with_unreachable_dependencies_leaks_nothing(client: TestClien
     assert response.status_code == 503
     assert response.json() == {
         "status": "not_ready",
-        "checks": {"database": "unavailable", "redis": "unavailable"},
+        "checks": {
+            "database": "unavailable",
+            "database_security": "unavailable",
+            "redis": "unavailable",
+        },
     }
     for secret_or_detail in (TEST_DB_PASSWORD, "internal.example", "6379", "5432"):
         assert secret_or_detail not in response.text

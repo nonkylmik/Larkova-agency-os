@@ -19,6 +19,7 @@ from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
 from app.core.redis import create_redis_client
+from app.database.security import verify_database_security
 from app.database.session import create_engine, create_session_factory
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.engine = engine
         app.state.session_factory = create_session_factory(engine)
         app.state.redis = redis
+        if settings.enforce_strict_startup:
+            # Fail closed (ADR-006 §2): never serve traffic on a role that can bypass RLS.
+            problems = await verify_database_security(engine)
+            if problems:
+                await redis.aclose()
+                await engine.dispose()
+                raise RuntimeError("Database security check failed: " + "; ".join(problems))
         logger.info("Larkova API %s starting (env=%s)", __version__, settings.app_env)
         try:
             yield
