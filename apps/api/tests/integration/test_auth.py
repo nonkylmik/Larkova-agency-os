@@ -431,3 +431,26 @@ async def test_authentication_events_are_audited_without_secrets(
     dump = str(rows)
     for secret in (DEFAULT_PASSWORD, "nobody@example.com", session.json()["csrf_token"]):
         assert secret not in dump
+
+
+async def test_rotation_survives_a_failing_request(
+    live_client: TestClient,
+    owner,  # type: ignore[no-untyped-def]
+    admin_db: AsyncEngine,
+) -> None:
+    """Rotation revokes the old session, so the new cookie must arrive even on 4xx responses."""
+    login(live_client, OWNER)
+    old_token = live_client.cookies["larkova_session"]
+    await execute(
+        admin_db,
+        "UPDATE users SET security_stamp = security_stamp + 1 WHERE id = :id",
+        id=owner.user_id,
+    )
+
+    failing = live_client.get(f"/api/v1/clients/{owner.user_id}")  # no such client -> 404
+
+    assert failing.status_code == 404
+    assert "larkova_session=" in failing.headers["set-cookie"]
+    assert failing.headers["x-csrf-token"]
+    assert live_client.cookies["larkova_session"] != old_token
+    assert live_client.get("/api/v1/auth/session").status_code == 200

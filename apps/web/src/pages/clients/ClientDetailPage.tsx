@@ -181,25 +181,30 @@ export function ClientDetailPage() {
   const directory = useQuery({ queryKey: clientsKey, queryFn: ({ signal }) => clientsService.list(signal) });
   const manage = can(session, "client_access:manage");
   const directoryEntry = directory.data?.find((c) => c.id === clientId);
+  // 404: no authorization to access the client. 403: accessible (e.g. directory only),
+  // but this operation, reading client data, is not permitted.
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  const forbidden = detail.error instanceof ApiError && detail.error.status === 403;
 
   if (detail.isPending) return <Skeleton className="h-48" />;
 
-  if (notFound) {
-    // No data access. Access managers may still see the directory entry (ADR-006 Amendment 1).
-    if (manage && directoryEntry) {
-      return (
-        <div className="flex flex-col gap-6">
-          <PageHeader title={directoryEntry.name} description="You manage access to this client but cannot view its data."
-                      actions={<Badge variant="outline">Directory only</Badge>} />
-          <AccessCard clientId={clientId} manage />
-        </div>
-      );
-    }
+  if (forbidden && manage && directoryEntry) {
+    // Directory visibility only (ADR-006 Amendment 1): manage access, no client data.
+    return (
+      <div className="flex flex-col gap-6">
+        <PageHeader title={directoryEntry.name} description="You manage access to this client but cannot view its data."
+                    actions={<Badge variant="outline">Directory only</Badge>} />
+        <AccessCard clientId={clientId} manage />
+      </div>
+    );
+  }
+  if (notFound || forbidden) {
     return (
       <div className="flex flex-col items-start gap-3 py-12">
-        <h1 className="text-xl font-semibold">Client not found</h1>
-        <p className="text-sm text-muted-foreground">It does not exist, or you do not have access to it.</p>
+        <h1 className="text-xl font-semibold">{notFound ? "Client not found" : "No access to this client's data"}</h1>
+        <p className="text-sm text-muted-foreground">
+          {notFound ? "It does not exist, or you do not have access to it." : "Ask an owner or admin for a client grant."}
+        </p>
         <Link to="/clients" className="text-sm text-primary hover:underline">Back to clients</Link>
       </div>
     );

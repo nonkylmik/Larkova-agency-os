@@ -86,6 +86,9 @@ async def agency(admin_db: AsyncEngine, live_client: TestClient) -> Agency:
         "viewer": await create_user(
             admin_db, "viewer@example.com", organization_id=org, role="member"
         ),
+        "manager": await create_user(
+            admin_db, "manager@example.com", organization_id=org, role="member"
+        ),
         "rival": await create_user(
             admin_db, "rival@example.com", organization_id=other_org, role="owner"
         ),
@@ -95,6 +98,7 @@ async def agency(admin_db: AsyncEngine, live_client: TestClient) -> Agency:
     other_client = await create_client(admin_db, other_org, "Initech")
     await grant(admin_db, org, c1, users["editor"].user_id, "client_editor")
     await grant(admin_db, org, c1, users["viewer"].user_id, "client_viewer")
+    await grant(admin_db, org, c1, users["manager"].user_id, "client_manager")
 
     actors = {}
     for name, seeded in users.items():
@@ -115,19 +119,21 @@ def act(live_client: TestClient, agency: Agency) -> Session:
 BRAND = {"positioning": "Premium", "audiences": ["CMOs"]}
 
 # (actor, method, path template, json body, expected status)
+# 404 = no authorization to access the client at all (existence never revealed).
+# 403 = the client is accessible to the user, but not this operation.
 MATRIX = [
     # Owner: implicit access to every client of the organization.
     ("owner", "GET", "/api/v1/clients/{c1}", None, 200),
     ("owner", "GET", "/api/v1/clients/{c2}", None, 200),
     ("owner", "PUT", "/api/v1/clients/{c2}/brand-profile", BRAND, 200),
     ("owner", "GET", "/api/v1/members", None, 200),
-    # Admin: manages access (directory) but has no client data without a grant.
-    ("admin", "GET", "/api/v1/clients/{c1}", None, 404),
-    ("admin", "GET", "/api/v1/clients/{c1}/brand-profile", None, 404),
+    # Admin: sees the directory and manages access, but has no client data without a grant.
+    ("admin", "GET", "/api/v1/clients/{c1}", None, 403),
+    ("admin", "GET", "/api/v1/clients/{c1}/brand-profile", None, 403),
     ("admin", "GET", "/api/v1/clients/{c1}/access", None, 200),
     ("admin", "POST", "/api/v1/clients", {"name": "Hooli"}, 201),
-    ("admin", "POST", "/api/v1/clients/{c1}/archive", None, 404),
-    # Member without grants: nothing client-scoped.
+    ("admin", "POST", "/api/v1/clients/{c1}/archive", None, 403),
+    # Member without grants: no authorization to access any client.
     ("member", "GET", "/api/v1/clients/{c1}", None, 404),
     ("member", "GET", "/api/v1/clients/{c1}/access", None, 404),
     ("member", "POST", "/api/v1/clients", {"name": "Hooli"}, 403),
@@ -136,11 +142,18 @@ MATRIX = [
     # Editor on c1 only.
     ("editor", "GET", "/api/v1/clients/{c1}", None, 200),
     ("editor", "PUT", "/api/v1/clients/{c1}/brand-profile", BRAND, 200),
-    ("editor", "PATCH", "/api/v1/clients/{c1}", {"name": "Renamed"}, 404),
+    ("editor", "PATCH", "/api/v1/clients/{c1}", {"name": "Renamed"}, 403),
+    ("editor", "GET", "/api/v1/clients/{c1}/access", None, 403),
     ("editor", "GET", "/api/v1/clients/{c2}", None, 404),
     # Viewer on c1 only.
     ("viewer", "GET", "/api/v1/clients/{c1}/brand-profile", None, 200),
-    ("viewer", "PUT", "/api/v1/clients/{c1}/brand-profile", BRAND, 404),
+    ("viewer", "PUT", "/api/v1/clients/{c1}/brand-profile", BRAND, 403),
+    ("viewer", "GET", "/api/v1/clients/{c1}/access", None, 403),
+    # Client manager on c1: may view (not change) c1's access assignments.
+    ("manager", "GET", "/api/v1/clients/{c1}/access", None, 200),
+    ("manager", "PATCH", "/api/v1/clients/{c1}", {"name": "Acme Holdings"}, 200),
+    ("manager", "PUT", "/api/v1/clients/{c1}/access/{member_id}", {"role": "client_viewer"}, 403),
+    ("manager", "GET", "/api/v1/clients/{c2}/access", None, 404),
     # Another organization's owner.
     ("rival", "GET", "/api/v1/clients/{c1}", None, 404),
     ("rival", "GET", "/api/v1/clients/{c1}/access", None, 404),
@@ -199,7 +212,7 @@ def test_client_listing_respects_access(act: Session, agency: Agency) -> None:
             "PUT",
             "/api/v1/clients/{c1}/access/{member_id}",
             {"role": "client_viewer"},
-            404,
+            403,
         ),
     ],
 )
@@ -219,7 +232,9 @@ async def test_demoted_owner_loses_client_access_on_next_request(act: Session) -
     demoted = act("owner", "PATCH", act.path("/api/v1/members/{owner2_id}"), json={"role": "admin"})
 
     assert demoted.status_code == 200
-    assert act("owner2", "GET", act.path("/api/v1/clients/{c1}")).status_code == 404
+    # Now an admin: still sees the directory entry (403, not 404) but no client data.
+    assert act("owner2", "GET", act.path("/api/v1/clients/{c1}")).status_code == 403
+    assert act("owner2", "GET", act.path("/api/v1/clients/{c1}/brand-profile")).status_code == 403
 
 
 # --- Grants -------------------------------------------------------------------------
@@ -251,15 +266,33 @@ async def test_grant_and_revoke_take_effect_immediately(
     assert [r["action"] for r in rows] == ["client_access.grant", "client_access.revoke"]
 
 
-def test_access_listing_shows_owners_and_grants(act: Session) -> None:
-    entries = act("owner", "GET", act.path("/api/v1/clients/{c1}/access")).json()
+@pytest.mark.parametrize("who", ["owner", "admin", "manager"])
+def test_access_listing_for_authorized_viewers(act: Session, who: str) -> None:
+    """Owners, admins and client managers of THIS client see every assignment."""
+    entries = act(who, "GET", act.path("/api/v1/clients/{c1}/access")).json()
 
     assert {(e["email"], e["role"], e["basis"]) for e in entries} == {
         ("owner@example.com", "client_manager", "owner"),
         ("owner2@example.com", "client_manager", "owner"),
         ("editor@example.com", "client_editor", "grant"),
         ("viewer@example.com", "client_viewer", "grant"),
+        ("manager@example.com", "client_manager", "grant"),
     }
+
+
+async def test_403_and_404_denials_are_both_audited(act: Session, admin_db: AsyncEngine) -> None:
+    act("editor", "PATCH", act.path("/api/v1/clients/{c1}"), json={"name": "Nope"})  # 403
+    act("editor", "GET", act.path("/api/v1/clients/{c2}"))  # 404
+
+    rows = await fetch(
+        admin_db,
+        "SELECT outcome, access_basis FROM audit_logs "
+        "WHERE action = 'client.access' AND outcome = 'denied' ORDER BY occurred_at",
+    )
+    assert rows == [
+        {"outcome": "denied", "access_basis": "grant"},
+        {"outcome": "denied", "access_basis": None},
+    ]
 
 
 # --- Members --------------------------------------------------------------------------

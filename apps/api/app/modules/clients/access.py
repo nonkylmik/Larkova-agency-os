@@ -2,7 +2,9 @@
 
 ``client_context(permission)`` is the single gate for client-scoped routes:
 - resolves how the acting user may access the client (owner rule, explicit grant),
-- denies with 404 (existence is never revealed),
+- denies with 404 when the user has NO authorization to access the client (existence is
+  never revealed), and with 403 when the user can access the client (grant, owner rule or
+  directory visibility) but lacks the permission for this specific operation,
 - audits EVERY attempt as ``client.access`` (allowed and denied),
 - binds the client to the database security context so RLS enforces the same decision.
 
@@ -25,6 +27,7 @@ from app.database.context import bind_context
 from app.database.session import get_db_session
 from app.modules.audit.service import AuditEvent, RequestMeta, record_independent
 from app.modules.auth.dependencies import AuthContext, get_auth
+from app.modules.auth.errors import ForbiddenError
 from app.modules.auth.permissions import (
     OWNER_CLIENT_ROLE,
     Permission,
@@ -131,14 +134,31 @@ async def _authorize(
         ),
         RequestMeta.from_request(request),
     )
-    if not granted or resolved is None:
+    if resolved is None:
+        # No authorization to access this client at all: never reveal that it exists.
         raise ClientNotFoundError()
+    if not granted:
+        # The client is accessible to this user, but not this operation.
+        raise ForbiddenError("You do not have permission for this action on this client.")
 
     await bind_context(db, context)
     return ClientAccess(client_id=client_id, auth=auth, access=resolved, context=context)
 
 
 ClientIdPath = Annotated[uuid.UUID, Path(description="Client identifier")]
+
+
+async def _data_resolver(
+    db: AsyncSession, auth: AuthContext, client_id: uuid.UUID
+) -> ResolvedAccess | None:
+    """Data access (grant/owner), else directory visibility.
+
+    Directory visibility means the user can access the client (so a refusal is 403, not 404),
+    but it carries no permissions and therefore never grants client DATA.
+    """
+    return await resolve_client_access(db, auth, client_id) or await resolve_directory_access(
+        db, auth, client_id
+    )
 
 
 def client_context(permission: Permission) -> Callable[..., Awaitable[ClientAccess]]:
@@ -151,12 +171,7 @@ def client_context(permission: Permission) -> Callable[..., Awaitable[ClientAcce
         db: Annotated[AsyncSession, Depends(get_db_session)],
     ) -> ClientAccess:
         return await _authorize(
-            request,
-            db,
-            auth,
-            client_id,
-            lambda r: permission in r.permissions,
-            resolve_client_access,
+            request, db, auth, client_id, lambda r: permission in r.permissions, _data_resolver
         )
 
     dependency.__name__ = f"client_{permission.value.replace(':', '_')}"

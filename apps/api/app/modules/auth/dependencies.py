@@ -8,6 +8,7 @@ from fastapi import Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import ExecutionContext
+from app.core.middleware import add_pending_header
 from app.database.context import bind_context
 from app.database.session import get_db_session
 from app.modules.audit.service import AuditEvent, RequestMeta, record
@@ -109,8 +110,15 @@ async def get_auth(deps: Annotated[AuthDeps, Depends(get_auth_deps)]) -> AuthCon
             RequestMeta.from_request(request),
         )
         await db.commit()
-        set_session_cookie(deps.response, settings, issued.token)
-        deps.response.headers[CSRF_HEADER] = issued.session.csrf_token
+        # Deliver the new cookie and CSRF token on EVERY response to this request, including
+        # error responses: the old session is already revoked, so losing them would sign the
+        # user out.
+        cookie_carrier = Response()
+        set_session_cookie(cookie_carrier, settings, issued.token)
+        for name, value in cookie_carrier.raw_headers:
+            if name == b"set-cookie":
+                add_pending_header(request.scope, "set-cookie", value.decode("latin-1"))
+        add_pending_header(request.scope, CSRF_HEADER, issued.session.csrf_token)
         session = issued.session
     elif touch(session, settings, now):
         await db.commit()

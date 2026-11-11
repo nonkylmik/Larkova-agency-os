@@ -269,6 +269,89 @@ async def test_db_users_cannot_grant_themselves_access(
             )
 
 
+# --- Access-assignment visibility (ADR-006 Amendment 2) ------------------------------
+
+
+async def visible_grants(
+    engine: AsyncEngine, context: ExecutionContext
+) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    async with AsyncSession(engine) as db:
+        await bind_context(db, context)
+        rows = await db.execute(text("SELECT client_id, user_id FROM client_access_grants"))
+        return {(row.client_id, row.user_id) for row in rows}
+
+
+async def test_db_members_see_only_their_own_grants(
+    app_engine: AsyncEngine, admin_db: AsyncEngine, world: World
+) -> None:
+    viewer = await create_user(
+        admin_db, "viewer-a@example.com", organization_id=world.org_a, role="member"
+    )
+    await grant(admin_db, world.org_a, world.a1, viewer.user_id, "client_viewer")
+
+    as_editor = await visible_grants(app_engine, ctx(world.editor_a, world.org_a))
+    as_viewer = await visible_grants(app_engine, ctx(viewer.user_id, world.org_a))
+
+    assert as_editor == {(world.a1, world.editor_a)}
+    assert as_viewer == {(world.a1, viewer.user_id)}
+
+
+async def test_db_managers_owners_and_admins_see_assignments(
+    app_engine: AsyncEngine, admin_db: AsyncEngine, world: World
+) -> None:
+    manager = await create_user(
+        admin_db, "manager-a@example.com", organization_id=world.org_a, role="member"
+    )
+    await grant(admin_db, world.org_a, world.a1, manager.user_id, "client_manager")
+    await grant(admin_db, world.org_a, world.a2, world.editor_a, "client_viewer")
+    all_in_org = {
+        (world.a1, world.editor_a),
+        (world.a1, manager.user_id),
+        (world.a2, world.editor_a),
+    }
+
+    as_manager = await visible_grants(app_engine, ctx(manager.user_id, world.org_a))
+
+    # A client manager sees every assignment of the client they manage, nothing of others.
+    assert as_manager == {(world.a1, world.editor_a), (world.a1, manager.user_id)}
+    assert await visible_grants(app_engine, ctx(world.owner_a, world.org_a)) == all_in_org
+    assert await visible_grants(app_engine, ctx(world.admin_a, world.org_a)) == all_in_org
+    assert await visible_grants(app_engine, ctx(world.owner_b, world.org_b)) == set()
+
+
+async def test_db_demoted_manager_loses_assignment_visibility(
+    app_engine: AsyncEngine, admin_db: AsyncEngine, world: World
+) -> None:
+    manager = await create_user(
+        admin_db, "manager-a@example.com", organization_id=world.org_a, role="member"
+    )
+    await grant(admin_db, world.org_a, world.a1, manager.user_id, "client_manager")
+    await execute(
+        admin_db,
+        "UPDATE client_access_grants SET role = 'client_viewer' WHERE user_id = :u",
+        u=manager.user_id,
+    )
+
+    assert await visible_grants(app_engine, ctx(manager.user_id, world.org_a)) == {
+        (world.a1, manager.user_id)
+    }
+
+
+async def test_rls_reader_role_cannot_log_in_or_bypass(admin_db: AsyncEngine) -> None:
+    [row] = await fetch(
+        admin_db,
+        "SELECT rolcanlogin, rolsuper, rolbypassrls FROM pg_roles "
+        "WHERE rolname = 'larkova_rls_reader'",
+    )
+    assert row == {"rolcanlogin": False, "rolsuper": False, "rolbypassrls": False}
+    owned = await fetch(
+        admin_db,
+        "SELECT p.proname FROM pg_proc p "
+        "JOIN pg_roles r ON r.oid = p.proowner WHERE r.rolname = 'larkova_rls_reader'",
+    )
+    assert owned == [{"proname": "acting_user_manages_client"}]
+
+
 # --- Pooled connections and jobs (#9, #10, #11) ---------------------------------------
 
 
@@ -459,6 +542,12 @@ async def test_rls_alone_blocks_when_application_authorization_is_bypassed(
     # Sanity check: with the gate bypassed, the editor's own client is still fully usable.
     own = client.get(f"/api/v1/clients/{world.a1}")
     assert own.status_code == 200
+
+    # With the gate bypassed, the editor's own client lists access, but RLS shows the
+    # editor only their own assignment: the database alone hides everyone else's.
+    await grant(admin_db, world.org_a, world.a1, world.admin_a, "client_viewer")
+    listed = client.get(f"/api/v1/clients/{world.a1}/access").json()
+    assert {e["user_id"] for e in listed if e["basis"] == "grant"} == {str(world.editor_a)}
 
     for target in (world.a2, world.b1):
         requests = _attack_requests(client.app, world, target)  # type: ignore[arg-type]

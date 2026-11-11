@@ -70,7 +70,7 @@ Roles and permissions are **code constants** (`app/modules/auth/permissions.py`)
 
 **clients**: `id, organization_id, name, slug, status (active|archived), created_at, updated_at`; unique `(organization_id, slug)` and `(organization_id, id)` (target of composite FKs). RLS: directory rows for owners/admins, otherwise grant holders.
 
-**client_access_grants**: `id, organization_id, client_id, user_id, role (client_manager|client_editor|client_viewer), granted_by_user_id, created_at`; unique `(client_id, user_id)`; composite FK `(organization_id, client_id) → clients`. RLS: organization-scoped reads; only owners/admins write, never for themselves.
+**client_access_grants**: `id, organization_id, client_id, user_id, role (client_manager|client_editor|client_viewer), granted_by_user_id, created_at`; unique `(client_id, user_id)`; composite FK `(organization_id, client_id) → clients`. RLS: visible to the assignee, owners/admins and client managers of that client (ADR-006 Amendment 2); only owners/admins write, never for themselves.
 
 **brand_profiles**: client DATA, one per client. `id, organization_id, client_id (unique), positioning, voice_and_tone, audiences, value_propositions, forbidden_claims (JSONB lists), version, updated_by_user_id, updated_at`; composite FK to clients. RLS: exactly the client in context, and only with a grant or the owner rule verified by the database.
 

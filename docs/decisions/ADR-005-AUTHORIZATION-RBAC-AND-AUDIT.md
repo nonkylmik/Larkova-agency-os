@@ -139,3 +139,31 @@ Rules:
   on the next request.
 - Audit tests: each listed event is written with correct actor, outcome and request ID; no secret
   values appear in any audit row; the application role cannot `UPDATE` or `DELETE` audit rows.
+
+## Amendment 1 (owner decision, 2026-11-11): 404 versus 403, and who may view access assignments
+
+**Denial status codes** (replaces "No access ... → 404" in *Enforcement*):
+
+| Situation | Status |
+| --- | --- |
+| The user has **no authorization to access the client** (no grant, not owner, not an access manager, other organization, unknown id) | **404** (existence is never revealed) |
+| The user **can access the client** (grant, owner rule, or directory visibility as owner/admin) but lacks the permission for this operation | **403** |
+| Missing organization permission | **403** (unchanged) |
+
+Directory visibility (ADR-006 Amendment 1) counts as "can access the client" but carries no
+permissions, so it still never grants client data. Both kinds of denial are audited as
+`client.access` with outcome `denied` (403 denials record the access basis).
+
+**Viewing access assignments** (`GET /clients/{client_id}/access`):
+
+| Viewer | Visible assignments |
+| --- | --- |
+| Owners and admins (`client_access:manage`) | All assignments of every client in the organization |
+| Users with a `client_manager` grant on the client (`client_access:read`) | All assignments of **that** client only |
+| Everyone else | Only their own assignments (used for their own authorization); the endpoint returns 403/404 |
+
+Enforced in the application (route gate) **and** in PostgreSQL RLS (ADR-006 Amendment 2).
+Changing assignments still requires `client_access:manage`.
+
+**Tests:** role matrix with explicit 403/404 cases for every role; audit of both denial kinds;
+listing visible to owner, admin and client manager; editors, viewers and members refused.

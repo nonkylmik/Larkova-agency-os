@@ -20,7 +20,13 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.core.config import APP_DB_ROLE, MIGRATOR_DB_ROLE, Settings, get_settings
+from app.core.config import (
+    APP_DB_ROLE,
+    MIGRATOR_DB_ROLE,
+    RLS_READER_DB_ROLE,
+    Settings,
+    get_settings,
+)
 
 logger = logging.getLogger("app.database.bootstrap")
 
@@ -47,6 +53,17 @@ async def _ensure_role(conn: AsyncConnection, role: str, password: str) -> None:
     logger.info("Role %s %s", role, "updated" if exists else "created")
 
 
+async def _ensure_nologin_role(conn: AsyncConnection, role: str) -> None:
+    exists = await conn.scalar(
+        text("SELECT 1 FROM pg_roles WHERE rolname = CAST(:r AS text)"), {"r": role}
+    )
+    verb = "ALTER" if exists else "CREATE"
+    await conn.execute(
+        text(f"{verb} ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE")
+    )
+    logger.info("Role %s %s", role, "updated" if exists else "created")
+
+
 async def _quoted(conn: AsyncConnection, identifier: str) -> str:
     return str(await conn.scalar(text("SELECT quote_ident(CAST(:i AS text))"), {"i": identifier}))
 
@@ -64,6 +81,7 @@ async def bootstrap(settings: Settings) -> None:
                 conn, MIGRATOR_DB_ROLE, settings.postgres_migrator_password.get_secret_value()
             )
             await _ensure_role(conn, APP_DB_ROLE, settings.postgres_app_password.get_secret_value())
+            await _ensure_nologin_role(conn, RLS_READER_DB_ROLE)
 
             db = await _quoted(conn, settings.postgres_db)
             for statement in (
@@ -72,7 +90,9 @@ async def bootstrap(settings: Settings) -> None:
                 f"GRANT CREATE ON DATABASE {db} TO {MIGRATOR_DB_ROLE}",
                 "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
                 f"GRANT USAGE, CREATE ON SCHEMA public TO {MIGRATOR_DB_ROLE}",
-                f"GRANT USAGE ON SCHEMA public TO {APP_DB_ROLE}",
+                f"GRANT USAGE ON SCHEMA public TO {APP_DB_ROLE}, {RLS_READER_DB_ROLE}",
+                # Lets the migrator hand ownership of RLS helper functions to the reader role.
+                f"GRANT {RLS_READER_DB_ROLE} TO {MIGRATOR_DB_ROLE}",
                 # M0 created alembic_version as the bootstrap admin; hand it to the migrator.
                 f"ALTER TABLE IF EXISTS public.alembic_version OWNER TO {MIGRATOR_DB_ROLE}",
             ):

@@ -194,3 +194,32 @@ they administer. Resolution:
   grant or the owner rule. The directory rule never extends to client data tables.
 - Isolation tests cover both: an admin without a grant can list and manage a client's access,
   but receives `404` and zero rows for its client data.
+
+## Amendment 2 (owner decision, 2026-11-11): restricted visibility of access assignments
+
+`client_access_grants` rows were readable by every member of the organization. They are now
+visible only to: the user the grant belongs to; owners and admins; and users holding a
+`client_manager` grant on the same client.
+
+**Mechanism (no recursion, no BYPASSRLS).** The rule "is the acting user a client manager of
+this client?" must read the grants table from inside the grants policy. A policy that does so
+directly recurses (verified in PostgreSQL 18: `stack depth limit exceeded`). Therefore:
+
+- A new **non-login** role `larkova_rls_reader` (`NOLOGIN NOSUPERUSER NOBYPASSRLS`), created by
+  the bootstrap, owns exactly one `SECURITY DEFINER` function,
+  `app.acting_user_manages_client(client_id)`, with a fixed `search_path`.
+- The reader role's **only** policy on `client_access_grants` exposes the acting user's own rows in
+  the current organization, so the function can never observe other users' assignments and never
+  re-enters the application policy.
+- The application policies on `client_access_grants` are scoped `TO larkova_app, larkova_migrator`.
+- The reader holds `SELECT` on three tables only; it received `CREATE` on schema `app` solely for
+  the ownership transfer, revoked in the same migration (`0005`).
+
+The statement in §1 stands: no role with `BYPASSRLS` exists outside the test suite.
+
+**Tests (database level, as `larkova_app`):** members see only their own grants; a client manager
+sees all grants of the client they manage and none of other clients; owners and admins see all
+grants in their organization; other organizations see none; a demoted manager loses visibility
+immediately; the reader role cannot log in, cannot bypass RLS and owns only that function.
+**API level with the application gate bypassed:** the access listing shows only the caller's own
+assignment, proving RLS enforces the rule on its own.

@@ -30,8 +30,8 @@ types are generated from it (`npm run generate:api`). Interactive docs are serve
   | `unauthorized` | 401 | No valid session |
   | `csrf_failed` | 403 | Missing or wrong CSRF token |
   | `origin_required` / `origin_rejected` | 403 | Missing or disallowed Origin/Referer |
-  | `forbidden` | 403 | Missing organization permission |
-  | `not_found` | 404 | Unknown resource, **or a client you may not access** (existence is never revealed) |
+  | `forbidden` | 403 | Missing organization permission, **or** the client is accessible to you but this operation is not |
+  | `not_found` | 404 | Unknown resource, **or a client you have no authorization to access** (existence is never revealed) |
   | `conflict` | 409 | Duplicate or rule violation (e.g. last owner) |
   | `invalid_setup_link` | 400 | Setup link invalid, expired, used or superseded |
   | `password_policy` | 422 | Password rejected by policy |
@@ -60,6 +60,6 @@ types are generated from it (`npm run generate:api`). Interactive docs are serve
 | GET / PATCH | `/api/v1/clients/{client_id}` | client `client:read` / `client:update` |
 | POST | `/api/v1/clients/{client_id}/archive` | `clients:archive` + client access |
 | GET / PUT | `/api/v1/clients/{client_id}/brand-profile` | client `brand_profile:read` / `brand_profile:update` |
-| GET | `/api/v1/clients/{client_id}/access` | `client_access:manage` or client `client_access:read` |
+| GET | `/api/v1/clients/{client_id}/access` | `client_access:manage`, or `client_manager` on that client (ADR-005 Amendment 1) |
 | PUT / DELETE | `/api/v1/clients/{client_id}/access/{user_id}` | `client_access:manage` |
 | GET | `/api/v1/audit-logs` | `audit:read` (organization-scoped) |

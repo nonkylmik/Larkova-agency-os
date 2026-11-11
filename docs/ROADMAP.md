@@ -31,6 +31,10 @@ not an impressive demo.
   two-factor authentication is implemented and tested (ADR-004).
 - **Binding identity principles** (ADR-003): no implicit identity, authorization at execution
   time, fail closed.
+- **HTTP security headers before external staging.** No staging (or any externally reachable)
+  deployment until real HTTP security headers are served: TLS with HSTS, the production
+  Content-Security-Policy plus `frame-ancestors`, `Referrer-Policy`, `X-Content-Type-Options`
+  (owner decision 2026-11-11; implementation is outside M1).
 
 ## Milestone sequence
 
@@ -162,3 +166,4 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | ADR-003 to ADR-007 accepted. Rulings: one-time setup links (hashed, 24 h, single use); owner automatic client access, enforced by app authorization **and** RLS and always audited; sessions 30 min idle / 12 h absolute (never extended); 2FA required before real client data enters staging; `openapi-fetch` with generated types; every client-scoped request audited. Principles A (no implicit identity), B (authorization at execution time) and C (fail closed) are binding. M1 implementation not yet authorized. |
 | 2026-11-11 | M1 implementation authorized in six tested stages. Owner condition: prove the database itself prevents cross-client access, not only the API. |
 | 2026-11-11 | ADR-006 Amendment 1 (owner decision): owners/admins see the client directory; client data still requires a grant or the owner rule. |
+| 2026-11-11 | M1 review decisions: restrict access-assignment visibility in the app and RLS (ADR-006 Amendment 2); 404 for no client authorization, 403 for a missing operation permission (ADR-005 Amendment 1); 2FA remains a hard prerequisite before real client data enters staging; HTTP security headers are a hard prerequisite before external staging deployment; the TypeScript 6 workaround for the OpenAPI generator is not accepted as permanent (options under review). |

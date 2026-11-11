@@ -21,6 +21,9 @@ LogFormat = Literal["console", "json"]
 # Fixed database role names (ADR-006). Only their passwords are configuration.
 APP_DB_ROLE = "larkova_app"
 MIGRATOR_DB_ROLE = "larkova_migrator"
+# Non-login role that owns narrowly scoped SECURITY DEFINER helpers used by RLS policies
+# (ADR-006 Amendment 2). It cannot log in and has no BYPASSRLS.
+RLS_READER_DB_ROLE = "larkova_rls_reader"
 
 
 class MissingCredentialError(RuntimeError):

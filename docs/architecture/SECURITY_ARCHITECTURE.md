@@ -47,8 +47,10 @@ CLI command and (from M2a) job runs under.
 
 - Permissions and role mappings are code constants in `app/modules/auth/permissions.py`.
 - Organization permissions: `require_permission(...)` → 403 when missing.
-- Client data: `client_context(permission)` resolves the owner rule or a grant, audits the attempt,
-  binds the client to the database context, and returns **404** on denial.
+- Client data: `client_context(permission)` resolves the owner rule, a grant or directory
+  visibility, audits the attempt, binds the client to the database context, and returns **404**
+  when the user has no authorization to access the client and **403** when the client is
+  accessible but the operation is not (ADR-005 Amendment 1).
 - Access management: `client_access_management(...)` (owners/admins see the client directory,
   ADR-006 Amendment 1); endpoints also load the client under RLS.
 - Privilege escalation rules (no self-modification, admins cannot touch owners, assignable-role
@@ -71,8 +73,9 @@ CLI command and (from M2a) job runs under.
   each layer alone (RLS with the application gate bypassed; application with a test-only
   BYPASSRLS role), every client-scoped route, pooled connections, 50 concurrent jobs, failed jobs,
   catalog coverage.
-- Known, accepted by design: grant rows (who has access to which client id) are visible to members
-  of the same organization at the database level; client data is not.
+- Access assignments (`client_access_grants`) are visible only to the assignee, owners/admins and
+  client managers of that client, enforced by RLS through a non-login `SECURITY DEFINER` helper
+  role (ADR-006 Amendment 2).
 
 ## 6. Secrets management
 
@@ -93,7 +96,9 @@ CLI command and (from M2a) job runs under.
 - **[M1]** Production web build carries a Content-Security-Policy meta tag (`default-src 'self'`,
   no external origins, no inline scripts) and `Referrer-Policy: no-referrer`; verified in a real
   browser with zero violations. The Vite dev server is exempt (hot reload needs inline scripts).
-- **[planned: M7]** TLS everywhere, HSTS, the same CSP plus `frame-ancestors` as HTTP headers, WAF.
+- **Hard prerequisite before any external staging deployment:** real HTTP security headers
+  (TLS + HSTS, the same CSP plus `frame-ancestors`, `Referrer-Policy`, `X-Content-Type-Options`).
+  WAF and remaining hardening follow in M7.
 
 ## 8. Audit logging [M1]
 

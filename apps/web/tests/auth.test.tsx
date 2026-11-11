@@ -222,3 +222,39 @@ describe("content security policy", () => {
     expect(securityMetaTags()).toContain(CONTENT_SECURITY_POLICY);
   });
 });
+
+describe("client page denial handling (404 vs 403)", () => {
+  const CLIENT = "00000000-0000-0000-0000-0000000000c1";
+  const forbidden = { status: 403, body: errorBody("forbidden", "You do not have permission for this action on this client.") };
+  const notFound = { status: 404, body: errorBody("not_found", "Client not found.") };
+
+  it("shows the directory-only access view to admins refused client data (403)", async () => {
+    mockApi({
+      ...healthyApi,
+      "GET /api/v1/auth/session": { status: 200, body: sessionBody("admin") },
+      "GET /api/v1/clients": {
+        status: 200,
+        body: [{ id: CLIENT, name: "Acme", slug: "acme", status: "active", access_role: null, access_basis: "directory" }],
+      },
+      [`GET /api/v1/clients/${CLIENT}`]: forbidden,
+      [`GET /api/v1/clients/${CLIENT}/access`]: { status: 200, body: [] },
+      "GET /api/v1/members": { status: 200, body: [] },
+    });
+    renderApp(`/clients/${CLIENT}`);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Acme" })).toBeVisible();
+    expect(screen.getByText("Directory only")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Brand profile" })).not.toBeInTheDocument();
+  });
+
+  it("tells a member without access that the client was not found (404)", async () => {
+    mockApi({
+      ...healthyApi,
+      "GET /api/v1/auth/session": { status: 200, body: sessionBody("member") },
+      [`GET /api/v1/clients/${CLIENT}`]: notFound,
+    });
+    renderApp(`/clients/${CLIENT}`);
+
+    expect(await screen.findByRole("heading", { name: "Client not found" })).toBeVisible();
+  });
+});
