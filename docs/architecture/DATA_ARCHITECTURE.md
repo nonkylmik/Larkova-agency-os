@@ -4,7 +4,10 @@
 > setup tokens and audit logs (migrations `0002`–`0004`). Later entities are design only and are
 > implemented milestone by milestone, each with its own migration and tests.
 > Binding decisions: [ADR-003](../decisions/ADR-003-IDENTITY-AND-ACCESS-MODEL.md) to
-> [ADR-006](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md).
+> [ADR-006](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md). The M2a task entities below are
+> **accepted design, not yet implemented** ([ADR-009](../decisions/ADR-009-TASKS-EXECUTION-RECORDS-AND-USAGE-LEDGER.md),
+> [ADR-006 Amendment 3](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md)); they are created in M2a
+> Stage 2 onward.
 
 ## 1. Conventions
 
@@ -18,7 +21,7 @@
 | Money | Integer minor units (`amount_micros` for API costs, `amount_cents` for spend) plus ISO-4217 `currency`. Never floats. |
 | JSON | `JSONB` only for genuinely schemaless payloads (model I/O, provider metadata), always validated by a Pydantic schema on write. |
 | Naming | snake_case, plural table names; constraint names follow the convention in `app/database/base.py`. |
-| Append-only | `task_events`, `audit_logs` and cost entries are never updated or deleted by the application. |
+| Append-only | `task_events`, `task_execution_steps`, `usage_entries` and `audit_logs` are never updated or deleted by the application. |
 
 ## 2. Entity overview
 
@@ -35,9 +38,10 @@ erDiagram
     clients ||--o{ agent_instances : "assigned to"
     clients ||--o{ tasks : owns
     tasks ||--o{ task_events : records
-    tasks ||--o{ agent_runs : "executed by"
-    agent_instances ||--o{ agent_runs : performs
-    agent_runs ||--o{ usage_records : meters
+    tasks ||--o{ task_executions : "attempted as"
+    task_executions ||--o{ task_execution_steps : contains
+    task_executions ||--o{ usage_entries : meters
+    agent_instances ||--o{ task_executions : "performs (M2c, executor_kind agent)"
     clients ||--o{ campaigns : owns
     campaigns ||--o{ creatives : uses
     approvals }o--|| tasks : "may gate"
@@ -82,21 +86,37 @@ Roles and permissions are **code constants** (`app/modules/auth/permissions.py`)
 **agent_instances**: an agent definition enabled for a specific client, with client-specific configuration.
 `id, client_id, agent_definition_id, config (JSONB), status (enabled|disabled), created_at`
 
-**agent_runs**: one execution of an agent instance for a task.
-`id, client_id, task_id, agent_instance_id, agent_definition_version, status (running|succeeded|failed|cancelled), started_at, finished_at, input (JSONB), output (JSONB), error (JSONB), parent_run_id (nullable, for delegation)`
+**Agent runs (M2c):** an agent run is a `task_executions` attempt with `executor_kind = 'agent'`, plus
+a one-to-one agent detail table defined in M2c; model and tool calls are `task_execution_steps`
+kinds added by migration in M2b/M2c; model usage is recorded in `usage_entries` (ADR-009, decision
+D7). The separate `agent_runs`, `agent_run_steps` and `usage_records` tables sketched here earlier
+are superseded.
 
-**agent_run_steps** *(planned detail)*: ordered model calls and tool calls within a run, with permission decisions recorded.
+### Tasks and execution records (M2a; accepted design, ADR-009)
 
-**usage_records**: append-only cost ledger.
-`id, client_id, agent_run_id (nullable), provider, model, input_tokens, output_tokens, cost_micros, currency, recorded_at`
+All five tables carry `organization_id` and `client_id`, use composite foreign keys, and have RLS
+enabled and forced with role-scoped policies (ADR-006 Amendment 3). The normative column lists,
+state machine, guarantees and constraints are in
+[ADR-009](../decisions/ADR-009-TASKS-EXECUTION-RECORDS-AND-USAGE-LEDGER.md) §2 and §9–§10.
 
-### Tasks (M2a)
+**tasks**: a durable, client-scoped unit of work, created by a user and executed on the creator's
+current authority. Status `queued|running|awaiting_approval (reserved, unreachable in M2a)|succeeded|failed|cancelled`;
+`payload`/`result` (size-capped JSONB); `idempotency_key` unique per (client, creator);
+`attempt_count`, `max_attempts`, `scheduled_for`, `dispatch_generation`, `last_event_seq`, lease and
+cancellation fields.
 
-**tasks**: a durable unit of work, human- or agent-initiated.
-`id, client_id, type, title, status (queued|running|awaiting_approval|succeeded|failed|cancelled), priority, payload (JSONB), result (JSONB), idempotency_key (unique per client), created_by_user_id (nullable), created_by_run_id (nullable), parent_task_id (nullable), attempts, scheduled_for, created_at, updated_at`
+**task_events** (append-only): per-task `sequence`, `event_type`, `from_status`, `to_status`, actor,
+`execution_id`, `correlation_id`, allow-listed `data`, `occurred_at`.
 
-**task_events**: append-only state history.
-`id, task_id, client_id, event_type (created|started|progress|approval_requested|succeeded|failed|retried|cancelled), from_status, to_status, data (JSONB), actor_type (user|agent|system), actor_id, occurred_at`
+**task_executions**: one row per attempt (`attempt_number` unique per task), `executor_kind`
+(`handler`; `agent` reserved for M2c), principal, `lease_token`, status
+`running|succeeded|failed|timed_out|cancelled|lost|denied`; at most one successful attempt per task.
+
+**task_execution_steps** (append-only): ordered steps within an attempt, size-capped input/output.
+
+**usage_entries** (append-only): measured usage per attempt and meter (`task.attempt`,
+`task.execution_ms` in M2a), unique `(execution_id, meter)`; `provider`, `model`, `cost_micros` and
+`currency` reserved and empty in M2a.
 
 ### Marketing (M4–M5)
 

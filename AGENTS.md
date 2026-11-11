@@ -41,9 +41,16 @@ acceptance 2026-11-11; accepted implementation commit `5ed42ad` on `feature/m1-i
 not yet merged to `main`). The conditions carried forward from M1 remain binding; see
 [docs/ROADMAP.md](docs/ROADMAP.md#m1-acceptance-2026-11-11).
 
-**No milestone is currently authorized.** M2a must be planned and reviewed with the owner, and
-explicitly approved, before any implementation starts. See [docs/ROADMAP.md](docs/ROADMAP.md)
-for the sequence and exit criteria.
+**M2a: Task system and execution records (no AI)**: planning complete; design accepted
+(ADR-005 Amendment 2, ADR-006 Amendment 3, ADR-009; ADR-008 conditionally accepted pending evidence
+C1–C5); Stage 1 execution plan approved. Decisions:
+[docs/decisions/M2A-DECISION-REGISTER.md](docs/decisions/M2A-DECISION-REGISTER.md).
+
+**Implementation is authorized one commit at a time.** Each Stage 1 commit (1.0, then 1a–1f) and
+every later M2a stage needs the owner's explicit authorization *for that commit*; after each commit,
+stop and report for review before doing anything else. Approval of a design, a plan or a previous
+commit never authorizes the next one. See [docs/ROADMAP.md](docs/ROADMAP.md) for the sequence and
+exit criteria.
 
 **Sequencing rule:** no AI agent runtime or AI employee is built before identity/permissions
 and client context (M1) and the task system with execution records (M2a) exist.

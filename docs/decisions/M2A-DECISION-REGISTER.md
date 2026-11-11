@@ -47,3 +47,25 @@ implementation, and no ADR citing it is accepted until the owner accepts that AD
 | D37 | Impact prediction and measurement follow inherited and `SET ROLE` paths, never `has_database_privilege(login)` alone | Approved |
 | D38 | Task read scope: managers and owners client-wide; editors own tasks only; **viewers have no task permissions in M2a (D38-A)**. Any future viewer task access is a separate, reviewed permission decision. | Approved (D38-A) |
 | D39 | Narrow M1's `audit_logs` `INSERT` policy (`tenant_write`) from `PUBLIC` to `larkova_app` and `larkova_migrator`, so it does not also apply to the dispatcher (ADR-006 Amendment 3, A3.3) | Approved (principle and exact SQL: `ALTER POLICY tenant_write ON audit_logs TO larkova_app, larkova_migrator`; `tenant_read` unchanged). Regression tests 1–7 and assertion A11 required. Implementation still requires Stage authorization. |
+
+## Stage 1 plan decisions
+
+Decided with the owner's approval of the M2a Stage 1 execution plan (revision 4, 2026-11-11).
+Approving the plan does not authorize implementation; each Stage 1 commit needs its own
+authorization.
+
+| ID | Decision | Status |
+| --- | --- | --- |
+| S1-D1 | Redis key patterns: broker namespace `larkova-tasks` (`~larkova-tasks`, `~larkova-tasks:*`); rate limiter `~larkova:*` (M1 keys unchanged) | Approved |
+| S1-D2 | C1/C3 evidence split: Stage 1 proves cancellation and shutdown mechanics; C1d in Stage 4, C3b in Stage 5 | Approved |
+| S1-D3 | Redis credentials from Compose secret files; ACL file generated at start-up on tmpfs (`0600`); no passwords in environment variables or URLs | Approved (revised) |
+| S1-D4 | Test-only harness actors, middleware and marker tables, confined to test code and `_test` | Approved |
+| S1-D5 | CI starts Redis with ACLs in a dedicated step | Approved |
+| S1-D6 | Stop for owner review after every commit | Approved |
+| S1-D7 | Local secret files created by the owner; `.env` not used for passwords | Approved (revised) |
+| S1-D8 | Deferred documentation as a separate commit before implementation | Approved |
+| S1-D9 | API receives broker credentials only from Stage 3 | Approved |
+| S1-D10 | PostgreSQL passwords stay environment variables in Stage 1; migration to secret files is a separate follow-up | Approved |
+| S1-D11 | Explicit `_FILE` settings and a fail-closed helper that never exposes secret contents | Approved |
+| S1-D12 | Local `secrets/` directory, git-ignored except `secrets/README.md` | Approved |
+| S1-D13 | `maintenance_chance=0`; `KEYS` never granted; PostgreSQL owns recovery; Stage 5 cleans dead-worker acks and expired dead-letter entries by exact key name | Approved |

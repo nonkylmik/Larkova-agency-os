@@ -42,7 +42,7 @@ not an impressive demo.
 | --- | --- | --- | --- |
 | **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
 | **M1** | Authentication, RBAC and client management | M0 | Complete (owner accepted 2026-11-11; commit `5ed42ad`) |
-| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started; M2a not yet authorized |
+| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | M2a: design accepted (ADR-005 Am. 2, ADR-006 Am. 3, ADR-008 conditional, ADR-009); Stage 1 plan approved; implementation not yet authorized |
 | **M3** | COO and first specialized AI employees | M2 | Not started |
 | **M4** | Marketing and creative production | M3 | Not started |
 | **M5** | Campaign management and approvals | M4 | Not started |
@@ -118,13 +118,23 @@ M2 is split into ordered phases. **Each phase must be complete before the next s
 
 ### M2a — Task system and execution records (no AI)
 
-- Tasks and task events (state machine: queued → running → succeeded / failed / cancelled,
-  plus awaiting-approval).
-- Background worker with a Redis-backed queue (library chosen via ADR), retries,
-  idempotency keys and timeouts.
-- Execution records: agent runs, steps and tool calls, with inputs/outputs stored.
-- Usage and cost ledger (tokens, provider cost, per client and per task).
-- Proven with deterministic, non-AI test tasks.
+Design accepted 2026-11-11: [ADR-009](decisions/ADR-009-TASKS-EXECUTION-RECORDS-AND-USAGE-LEDGER.md),
+[ADR-008](decisions/ADR-008-TASK-QUEUE-AND-WORKER.md) (conditional on evidence C1–C5),
+[ADR-005 Amendment 2](decisions/ADR-005-AUTHORIZATION-RBAC-AND-AUDIT.md),
+[ADR-006 Amendment 3](decisions/ADR-006-CLIENT-DATA-ISOLATION.md); decisions in the
+[M2a decision register](decisions/M2A-DECISION-REGISTER.md).
+
+- Tasks and task events (state machine: queued → running → succeeded / failed / cancelled;
+  `awaiting_approval` reserved and unreachable in M2a), enforced by the database.
+- Background worker (Dramatiq 2.2.1 on Redis) and a scheduler with its own database identity;
+  database-owned retries, idempotency keys, timeouts, leases and recovery.
+- Execution records: one record per attempt (`task_executions`) and its steps, with inputs and
+  outputs stored; generic enough for agent runs in M2c (`executor_kind`), without agent
+  functionality in M2a.
+- Usage ledger: measured, non-AI usage per client, task and attempt; no prices or costs in M2a
+  (token and provider-cost meters arrive with M2b).
+- Proven with deterministic, non-AI task types (read-only handlers).
+- Delivered in stages, each separately authorized by the owner, one commit at a time.
 
 ### M2b — AI provider gateway
 
@@ -197,3 +207,6 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | M1 review decisions: restrict access-assignment visibility in the app and RLS (ADR-006 Amendment 2); 404 for no client authorization, 403 for a missing operation permission (ADR-005 Amendment 1); 2FA remains a hard prerequisite before real client data enters staging; HTTP security headers are a hard prerequisite before external staging deployment; the TypeScript 6 workaround for the OpenAPI generator is not accepted as permanent (options under review). |
 | 2026-11-11 | TypeScript pinned to exactly 5.9.3 (Option A); the npm `overrides` workaround for `openapi-typescript` is removed. `openapi-typescript` and `openapi-fetch` stay (ADR-007 unchanged). Upgrade once the generator supports TypeScript 6/7. |
 | 2026-11-11 | **M1 accepted** by the owner at commit `5ed42ad`, with five standing conditions (see "M1 acceptance"). M2a is not yet authorized; it is planned and reviewed separately. |
+| 2026-11-11 | M2a planning authorized and completed (proposal revisions 1–10). ADR-005 Amendment 2, ADR-006 Amendment 3 and ADR-009 accepted; ADR-008 conditionally accepted (evidence C1–C5). Decisions D1–D39 recorded in the M2a decision register. |
+| 2026-11-11 | D2 approved: Dramatiq (LGPLv3+), unmodified, for hosted server-side use only, with five binding conditions; dependency and licence inventory created. |
+| 2026-11-11 | M2a Stage 1 execution plan (revision 4) approved, with decisions S1-D1–S1-D13. Implementation is authorized commit by commit; the owner reviews every commit before the next. |
