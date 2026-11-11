@@ -1,5 +1,13 @@
 # Data Architecture
 
+> **Superseded in part by accepted ADRs (2026-11-11):** identity, organizations, client grants,
+> sessions and audit fields follow [ADR-003](../decisions/ADR-003-IDENTITY-AND-ACCESS-MODEL.md),
+> [ADR-004](../decisions/ADR-004-AUTHENTICATION-AND-SESSIONS.md) and
+> [ADR-005](../decisions/ADR-005-AUTHORIZATION-RBAC-AND-AUDIT.md) (code-defined roles replace the
+> `roles`/`user_roles` tables below). Isolation follows
+> [ADR-006](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md): RLS is **mandatory**, not optional.
+> This document is rewritten to match during M1 implementation.
+>
 > Status: **design only.** M0 ships an empty baseline migration and no domain tables.
 > Entities below are implemented milestone by milestone (see [ROADMAP](../ROADMAP.md)),
 > each through its own Alembic migration and with tests.

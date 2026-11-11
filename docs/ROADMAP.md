@@ -27,13 +27,17 @@ not an impressive demo.
   and ships tests for them. M7 is external review and hardening, not where security starts.
 - **Staging before live advertising.** A staging environment must exist before any live
   advertising account is connected or any external campaign execution is enabled (M5).
+- **No real client data in staging without 2FA.** Staging may hold only synthetic data until
+  two-factor authentication is implemented and tested (ADR-004).
+- **Binding identity principles** (ADR-003): no implicit identity, authorization at execution
+  time, fail closed.
 
 ## Milestone sequence
 
 | Milestone | Objective | Depends on | Status |
 | --- | --- | --- | --- |
 | **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
-| **M1** | Authentication, RBAC and client management | M0 | Not started |
+| **M1** | Authentication, RBAC and client management | M0 | ADRs 003–007 accepted; implementation awaiting owner go-ahead |
 | **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started |
 | **M3** | COO and first specialized AI employees | M2 | Not started |
 | **M4** | Marketing and creative production | M3 | Not started |
@@ -151,3 +155,8 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | Approved: staging environment before live ad accounts or external campaign execution. |
 | 2026-11-11 | Approved: security requirements and tests in every milestone (see `docs/architecture/SECURITY_ARCHITECTURE.md`). |
 | 2026-11-11 | M0 accepted by owner based on local verification; the GitHub Actions run on GitHub itself is still unverified. |
+| 2026-11-11 | M1 approved, on condition that ADRs come first and are reviewed before implementation. M2a and AI runtime work stay out of scope. No push, merge, deploy, accounts or expenses without separate approval. Security tests and evidence are part of M1 acceptance. |
+| 2026-11-11 | Approved M1 direction: server-side cookie sessions stored in PostgreSQL; Argon2id; CSRF tokens plus Origin/Referer validation; session rotation and invalidation; RBAC with explicit permissions; PostgreSQL RLS plus application authorization; OpenAPI-generated TypeScript types; audit logging. |
+| 2026-11-11 | Approved RLS requirements: dedicated non-owner, non-superuser, no-BYPASSRLS app role; FORCE RLS; transaction-local context; fail closed on missing or invalid context. |
+| 2026-11-11 | Approved isolation test matrix (each layer tested on its own), including background workers and database jobs not inheriting context through pooled connections. |
+| 2026-11-11 | ADR-003 to ADR-007 accepted. Rulings: one-time setup links (hashed, 24 h, single use); owner automatic client access, enforced by app authorization **and** RLS and always audited; sessions 30 min idle / 12 h absolute (never extended); 2FA required before real client data enters staging; `openapi-fetch` with generated types; every client-scoped request audited. Principles A (no implicit identity), B (authorization at execution time) and C (fail closed) are binding. M1 implementation not yet authorized. |

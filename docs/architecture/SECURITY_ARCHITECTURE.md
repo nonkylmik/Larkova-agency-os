@@ -1,5 +1,12 @@
 # Security Architecture
 
+> **Authoritative M1 decisions (accepted 2026-11-11):** where this document differs, ADR-003 to
+> ADR-006 govern: [identity model](../decisions/ADR-003-IDENTITY-AND-ACCESS-MODEL.md),
+> [authentication and sessions](../decisions/ADR-004-AUTHENTICATION-AND-SESSIONS.md),
+> [authorization and audit](../decisions/ADR-005-AUTHORIZATION-RBAC-AND-AUDIT.md),
+> [client isolation with mandatory RLS](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md).
+> This document is rewritten to match during M1 implementation.
+>
 > Status: M0. Items are marked **[M0]** (implemented now) or **[planned: Mx]**.
 
 ## 1. Principles
