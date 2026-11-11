@@ -1,10 +1,10 @@
 # ADR-008: Task queue and background worker (Dramatiq on Redis)
 
 - **Status:** **Conditionally accepted** (owner, 2026-11-11): the Dramatiq/Redis architecture is
-  accepted, **conditional on the separate licensing decision D2** (Dramatiq is LGPLv3+, still open)
-  **and on Stage 1 evidence C1–C5** below. This acceptance does not approve the dependency or its
-  installation, and does not authorize Stage 1. Decision numbers:
-  [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
+  accepted. The licensing condition is **satisfied**: D2 was approved 2026-11-11 for the scope and
+  conditions in "Licensing decision (D2)" below. Acceptance remains **conditional on Stage 1
+  evidence C1–C5**. Neither acceptance nor D2 authorizes Stage 1 or installing the dependency.
+  Decision numbers: [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
 - **Date:** 2026-11-11
 - **Deciders:** Project owner; Principal Software Architect (AI-assisted)
 - **Supersedes:** — (resolves the open "queue library" decision in ADR-001 and SYSTEM_ARCHITECTURE §5)
@@ -45,13 +45,34 @@ Facts established during planning (to be re-verified with `uv lock` in Stage 1):
 The last row is why the design does not depend on broker-side crash recovery: recovery is
 performed from PostgreSQL by the scheduler (ADR-009, ADR-006 Amendment 3).
 
-### Licensing gate (D2)
+### Licensing decision (D2, approved 2026-11-11)
 
-Dramatiq would be used unmodified, installed from PyPI and imported as a library; it is not
-vendored or modified. Under LGPLv3 the obligations in that situation are principally preserving the
-licence notice and allowing the library to be replaced. **This is a factual summary, not legal
-advice.** The owner's explicit licensing acceptance (D2) is a hard gate before Stage 1; until then
-no dependency is added.
+Dramatiq is licensed LGPLv3 or later. The owner approved its use for this scope only:
+
+- **unmodified** Dramatiq, including the `redis` extra, installed from PyPI and imported as a library;
+- used internally by Larkova's backend and worker services;
+- in a **hosted SaaS** deployment, where customers access the service and do not receive copies of
+  the software;
+- Larkova's own application code keeps its chosen licence.
+
+Binding conditions:
+
+1. **No modification.** Dramatiq is never forked, patched or vendored; any modification requires a
+   new licensing review.
+2. **Exact version pinned** (`dramatiq[redis]==2.2.1`, C4; any version change requires review and an
+   inventory update), and its licence text and copyright notices retained: the licence files shipped
+   inside the installed package are never stripped from hosted environments or images. Copies of the
+   licence text in the repository become part of the distribution review (condition 4) if
+   distribution is ever considered.
+3. **Listed in the dependency and licence inventory**
+   ([DEPENDENCY_INVENTORY.md](../legal/DEPENDENCY_INVENTORY.md)), in the same commit that adds it.
+4. **Distribution requires a separate review.** Before any Docker image, executable, on-premise
+   installation or other copy containing Dramatiq is distributed to customers, a separate LGPL
+   distribution-compliance review is required (licence notices, providing the library's source, and
+   the means to replace or modify the library, as applicable to the distribution arrangement).
+5. **No change of deployment model** is implied by this approval.
+
+This is an engineering and project licensing decision, not a formal legal opinion.
 
 ### Configuration
 
@@ -90,7 +111,7 @@ CLI is not used on the host. Stage 1 verifies this approach first.
 | C1 | **Timeout behaviour with async actors.** A coroutine exceeding its cooperative timeout is cancelled; it then issues **no further database statements** (verified from `pg_stat_activity` and the statement log), its connections return to the pool rolled back, and its attempt cannot commit. Separately: whether `TimeLimit` stops a coroutine stuck past 1,200 s (test with small configured values). If it does not, the ADR is corrected to call `TimeLimit` best effort only, and the guarantee rests solely on lease fencing and `statement_timeout`. | Real Redis + PostgreSQL test |
 | C2 | **Redis ACL isolation.** `ratelimit` cannot read or write `larkova:*`; `broker` cannot read or write `rl:*`; neither can run commands outside its categories (for example `FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `ACL`, `SHUTDOWN`, `DEBUG`); the default user cannot authenticate; Dramatiq works with exactly the granted `broker` permissions. Each check asserts the specific `NOPERM`/`WRONGPASS` error. | Real Redis test |
 | C3 | **Shutdown.** SIGTERM stops consumption; in-flight work completes within the stop timeout or is abandoned; abandoned attempts commit nothing and are recovered through their PostgreSQL leases (`lost`, then retried or failed per ADR-009 §7a). | Docker test: stop the worker container mid-task |
-| C4 | **Dependency resolution.** `uv lock` pins `dramatiq` exactly (pyproject range `>=2.2.1,<2.3`); the resolved diff of `uv.lock` adds `dramatiq` and nothing else; the existing `redis` pin is unchanged; `pip-audit` passes. | Lockfile diff and audit output in the Stage 1 report |
+| C4 | **Dependency resolution.** `pyproject.toml` declares `dramatiq[redis]==2.2.1` (an exact pin, by D2 condition 2; any version change requires review); `uv.lock` resolves it exactly; the resolved diff of `uv.lock` adds `dramatiq` and nothing else; the existing `redis` pin is unchanged; its resolved transitive runtime dependencies are reviewed for licence and copyleft implications (inventory rule); `pip-audit` passes; the inventory row is added in the same commit. | Lockfile diff, audit output and inventory diff in the Stage 1 report |
 | C5 | **Host test approach.** `StubBroker` and an in-process `Worker` against real Redis run on the Windows host, and the same tests run in the Linux container. | Test runs on both |
 
 ## Alternatives considered
@@ -120,10 +141,12 @@ CLI is not used on the host. Stage 1 verifies this approach first.
 **Risks.** Async actors run on an event-loop thread inside Dramatiq (asyncpg engines must be
 bound to that loop): covered by Stage 1 tests. `TimeLimit` may not stop a stuck coroutine (C1);
 correctness does not depend on it. Windows host behaviour: the Linux container is canonical
-(C5). Licence: gated by D2.
+(C5). Licence: D2 approved for hosted, unmodified, server-side use only; any distribution to
+customers needs a separate review (D2 condition 4).
 
 ## Follow-up decisions
 
-- D2 (licence) before Stage 1.
+- LGPL distribution-compliance review before any distribution of software containing Dramatiq
+  (D2 condition 4).
 - Multiple queues / priorities: deferred until a second class of work exists (M2b/M2c).
 - Production Redis (TLS, managed service, ACL management): M7.

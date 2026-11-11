@@ -12,7 +12,7 @@ decisions are never changed silently: a change means a new ADR that supersedes t
 | [ADR-005](ADR-005-AUTHORIZATION-RBAC-AND-AUDIT.md) | Authorization (RBAC) and audit logging | Accepted; Amendment 2 (task permissions) Accepted 2026-11-11 |
 | [ADR-006](ADR-006-CLIENT-DATA-ISOLATION.md) | Client data isolation (RLS + application authorization) | Accepted; Amendment 3 (task tables, scheduler identity, provisioning) Accepted 2026-11-11 |
 | [ADR-007](ADR-007-API-CONTRACT-AND-TYPE-GENERATION.md) | API contract and generated TypeScript types | Accepted |
-| [ADR-008](ADR-008-TASK-QUEUE-AND-WORKER.md) | Task queue and background worker (Dramatiq on Redis) | **Conditionally accepted** 2026-11-11: subject to licensing decision D2 (open) and Stage 1 evidence C1–C5 |
+| [ADR-008](ADR-008-TASK-QUEUE-AND-WORKER.md) | Task queue and background worker (Dramatiq on Redis) | **Conditionally accepted** 2026-11-11: licensing decision D2 approved (scoped, with conditions); subject to Stage 1 evidence C1–C5 |
 | [ADR-009](ADR-009-TASKS-EXECUTION-RECORDS-AND-USAGE-LEDGER.md) | Tasks, execution guarantees, execution records and usage ledger | Accepted 2026-11-11 |
 
 Acceptance of the M2a records is at the architecture and decision-documentation level; it does not
