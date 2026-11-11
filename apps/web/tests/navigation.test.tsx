@@ -22,11 +22,11 @@ describe("navigation", () => {
     expect(allNavItems.map((item) => item.path)).toEqual(EXPECTED_ROUTES);
   });
 
-  it("renders a sidebar link for every route", () => {
+  it("renders a sidebar link for every route", async () => {
     mockApi(healthyApi);
     renderApp();
 
-    const nav = screen.getByRole("navigation", { name: "Main" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
     for (const item of allNavItems) {
       expect(within(nav).getByRole("link", { name: item.label })).toHaveAttribute("href", item.path);
     }
@@ -44,7 +44,7 @@ describe("navigation", () => {
     const user = userEvent.setup();
     mockApi(healthyApi);
     const { router } = renderApp();
-    const nav = screen.getByRole("navigation", { name: "Main" });
+    const nav = await screen.findByRole("navigation", { name: "Main" });
 
     await user.click(within(nav).getByRole("link", { name: "Clients" }));
 
@@ -54,7 +54,7 @@ describe("navigation", () => {
     expect(within(nav).getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
   });
 
-  it.each(allNavItems.filter((item) => item.path !== "/dashboard"))(
+  it.each(allNavItems.filter((item) => !item.implemented))(
     "$label page is clearly marked as a placeholder",
     async (item) => {
       mockApi(healthyApi);
@@ -78,7 +78,7 @@ describe("navigation", () => {
     mockApi(healthyApi);
     renderApp();
 
-    await user.click(screen.getByRole("button", { name: "Open navigation" }));
+    await user.click(await screen.findByRole("button", { name: "Open navigation" }));
     const drawer = screen.getByRole("dialog", { name: "Navigation" });
     await user.click(within(drawer).getByRole("link", { name: "Sales" }));
 

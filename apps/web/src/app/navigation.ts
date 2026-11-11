@@ -16,6 +16,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Milestone in which the area becomes functional (see docs/ROADMAP.md). */
   milestone: string;
+  /** True once the area is real; false renders a clearly labelled placeholder. */
+  implemented: boolean;
   description: string;
   planned: readonly string[];
 }
@@ -30,6 +32,7 @@ export const dashboardItem: NavItem = {
   label: "Dashboard",
   icon: LayoutDashboard,
   milestone: "M0",
+  implemented: true,
   description: "Agency overview and platform status.",
   planned: [],
 };
@@ -40,6 +43,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Workforce",
     icon: Network,
     milestone: "M3",
+    implemented: false,
     description: "The AI employees working across Larkova's departments.",
     planned: [
       "Roster of AI employees by department",
@@ -52,6 +56,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Clients",
     icon: Building2,
     milestone: "M1",
+    implemented: true,
     description: "Client accounts, brand profiles and access.",
     planned: [
       "Client accounts and brand profiles",
@@ -64,6 +69,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Campaigns",
     icon: Megaphone,
     milestone: "M5",
+    implemented: false,
     description: "Advertising campaigns from plan to performance.",
     planned: [
       "Campaign planning and budgets",
@@ -76,6 +82,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Creative Studio",
     icon: PenTool,
     milestone: "M4",
+    implemented: false,
     description: "Briefs, copy and creative assets grounded in each client's brand.",
     planned: [
       "Creative briefs",
@@ -88,6 +95,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Sales",
     icon: TrendingUp,
     milestone: "M6",
+    implemented: false,
     description: "Larkova's own lead generation and pipeline.",
     planned: [
       "Lead pipeline",
@@ -100,6 +108,7 @@ export const moduleItems: readonly NavItem[] = [
     label: "Analytics",
     icon: ChartColumn,
     milestone: "M5",
+    implemented: false,
     description: "Campaign performance, usage and AI cost reporting.",
     planned: ["Campaign performance", "Token usage and provider cost", "Client reports"],
   },
@@ -110,6 +119,7 @@ export const settingsItem: NavItem = {
   label: "Settings",
   icon: Settings,
   milestone: "M1",
+  implemented: true,
   description: "Users, roles, integrations and workspace preferences.",
   planned: ["User and role management", "Integration connections", "Workspace preferences"],
 };

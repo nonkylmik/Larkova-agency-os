@@ -1,70 +1,65 @@
 # API Reference and Conventions
 
-The interactive OpenAPI documentation is served by the running API at
-`http://127.0.0.1:8000/api/docs` (disabled when `APP_ENV=production`). The raw schema is at
-`/api/openapi.json`.
+The **contract** is [`openapi.json`](openapi.json) in this folder, exported from the backend with
+`python -m app.openapi` (ADR-007). CI fails if it is out of date, and the frontend's TypeScript
+types are generated from it (`npm run generate:api`). Interactive docs are served at
+`http://127.0.0.1:8000/api/docs` outside production.
 
 ## Conventions
 
-- **Versioning:** all endpoints live under `/api/v1`. Breaking changes require a new version prefix.
-- **Format:** JSON request and response bodies, validated by Pydantic models.
-- **Request IDs:** every response carries `X-Request-ID`. A well-formed client-supplied
-  `X-Request-ID` (1–128 chars of `A-Z a-z 0-9 . _ -`) is propagated; otherwise one is generated.
-- **Security headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
-- **Errors:** every error uses this envelope:
+- **Versioning:** all endpoints live under `/api/v1`.
+- **Format:** JSON bodies validated by Pydantic. State-changing requests must send
+  `Content-Type: application/json`.
+- **Operation ids:** stable `{tag}_{function}` (e.g. `auth_login`, `clients_get_client`).
+- **Authentication:** session cookie (`__Host-larkova_session` over HTTPS, `larkova_session` in local
+  HTTP development). Every route except the public ones below requires it.
+- **CSRF:** POST/PUT/PATCH/DELETE need `X-CSRF-Token` (from the session response) and an allowed
+  `Origin` (or `Referer`). After a session rotation the API returns a new token in the
+  `X-CSRF-Token` response header.
+- **Request IDs:** every response carries `X-Request-ID`.
+- **Errors:** one envelope, documented as `ErrorEnvelope`:
 
   ```json
-  {
-    "error": {
-      "code": "not_found",
-      "message": "Not Found",
-      "details": [],
-      "request_id": "4f0c…"
-    }
-  }
+  { "error": { "code": "not_found", "message": "Client not found.", "details": [], "request_id": "4f0c…" } }
   ```
 
   | Code | Status | Meaning |
   | --- | --- | --- |
-  | `validation_error` | 422 | Request failed validation; `details` lists `loc`, `msg`, `type` (input values are never echoed) |
-  | `not_found` | 404 | Resource or route does not exist |
-  | `method_not_allowed` | 405 | Wrong HTTP method |
-  | `internal_error` | 500 | Unexpected failure; details are only in server logs (search by `request_id`) |
+  | `validation_error` | 422 | Validation failed; `details` has `loc`, `msg`, `type` (input never echoed) |
+  | `invalid_credentials` | 401 | Login failed (identical for every cause) |
+  | `unauthorized` | 401 | No valid session |
+  | `csrf_failed` | 403 | Missing or wrong CSRF token |
+  | `origin_required` / `origin_rejected` | 403 | Missing or disallowed Origin/Referer |
+  | `forbidden` | 403 | Missing organization permission |
+  | `not_found` | 404 | Unknown resource, **or a client you may not access** (existence is never revealed) |
+  | `conflict` | 409 | Duplicate or rule violation (e.g. last owner) |
+  | `invalid_setup_link` | 400 | Setup link invalid, expired, used or superseded |
+  | `password_policy` | 422 | Password rejected by policy |
+  | `unsupported_media_type` | 415 | Body is not JSON |
+  | `service_unavailable` | 503 | Sign-in temporarily unavailable (rate limiter unreachable) |
+  | `internal_error` | 500 | Unexpected failure; details only in server logs |
 
-## Endpoints (M0)
+## Endpoints
 
-### `GET /api/v1/health`
-
-Liveness. Returns `200` while the process is running. Performs no dependency checks.
-
-```json
-{ "status": "ok" }
-```
-
-### `GET /api/v1/health/ready`
-
-Readiness. Checks PostgreSQL (`SELECT 1`) and Redis (`PING`) concurrently, each with a
-`READINESS_TIMEOUT_SECONDS` timeout. Returns `200` when all are `ok`, otherwise `503` with
-the same body shape. Failure causes are logged server-side only. `Cache-Control: no-store`.
-
-```json
-{ "status": "ready", "checks": { "database": "ok", "redis": "ok" } }
-```
-
-```json
-{ "status": "not_ready", "checks": { "database": "ok", "redis": "unavailable" } }
-```
-
-### `GET /api/v1/system/info`
-
-Public, non-sensitive metadata.
-
-```json
-{ "name": "Larkova Agency OS", "version": "0.1.0", "api_version": "v1", "environment": "development" }
-```
-
-## Authentication
-
-None yet. All M0 endpoints are intentionally public and expose no sensitive data.
-Authentication and authorisation arrive in M1, after which new endpoints are
-authenticated by default.
+| Method | Path | Access |
+| --- | --- | --- |
+| GET | `/api/v1/health` | public |
+| GET | `/api/v1/health/ready` | public; `503` if PostgreSQL, Redis or the database security self-check fails |
+| GET | `/api/v1/system/info` | public |
+| POST | `/api/v1/auth/login` | public |
+| POST | `/api/v1/auth/setup` | public (one-time setup token in the body) |
+| GET | `/api/v1/auth/session` | signed in |
+| POST | `/api/v1/auth/logout`, `/api/v1/auth/logout-all` | signed in |
+| POST | `/api/v1/auth/password` | signed in |
+| GET | `/api/v1/members` | `members:read` |
+| POST | `/api/v1/members` | `members:manage` (returns the setup link once) |
+| PATCH | `/api/v1/members/{user_id}` | `members:manage` (role change) |
+| POST | `/api/v1/members/{user_id}/disable`, `/enable`, `/setup-link` | `members:manage` |
+| GET | `/api/v1/clients` | `org:read` (your clients; owners/admins see the directory) |
+| POST | `/api/v1/clients` | `clients:create` |
+| GET / PATCH | `/api/v1/clients/{client_id}` | client `client:read` / `client:update` |
+| POST | `/api/v1/clients/{client_id}/archive` | `clients:archive` + client access |
+| GET / PUT | `/api/v1/clients/{client_id}/brand-profile` | client `brand_profile:read` / `brand_profile:update` |
+| GET | `/api/v1/clients/{client_id}/access` | `client_access:manage` or client `client_access:read` |
+| PUT / DELETE | `/api/v1/clients/{client_id}/access/{user_id}` | `client_access:manage` |
+| GET | `/api/v1/audit-logs` | `audit:read` (organization-scoped) |

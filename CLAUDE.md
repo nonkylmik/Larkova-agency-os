@@ -23,3 +23,7 @@ so there is exactly one source of truth:
   blocked this file", run the tests inside the container
   (`docker compose exec api pytest`) instead of changing system security settings.
 - Docker Compose is the canonical runtime (ADR-002). Backend: `uv`; frontend: `npm`.
+- Integration tests TRUNCATE tables. They always run against `<POSTGRES_DB>_test` (created,
+  bootstrapped and migrated automatically); never point them at a development database.
+- The API connects as `larkova_app`. Admin/migrator credentials belong only to the `migrate`
+  container and test fixtures. Never use them in application code.

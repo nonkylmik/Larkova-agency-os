@@ -1,8 +1,9 @@
-import { Building2, Coins, History, ListChecks, Network } from "lucide-react";
+import { Coins, ListChecks, Network } from "lucide-react";
 
 import { PageHeader } from "@/components/PageHeader";
 import { PlaceholderPanel } from "@/components/PlaceholderPanel";
 import { Badge } from "@/components/ui/badge";
+import { ClientOverviewPanel, RecentActivityPanel } from "@/pages/dashboard/LivePanels";
 import { SystemStatusCard } from "@/pages/dashboard/SystemStatusCard";
 
 export function DashboardPage() {
@@ -10,8 +11,8 @@ export function DashboardPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Agency overview"
-        description="Platform foundation is live. Agency functionality arrives milestone by milestone."
-        actions={<Badge variant="default">Milestone M0 · Foundation</Badge>}
+        description="Identity, access control and clients are live. Agency functionality arrives milestone by milestone."
+        actions={<Badge variant="default">Milestone M1 · Identity & access</Badge>}
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -34,13 +35,7 @@ export function DashboardPage() {
           metrics={[{ label: "Queued" }, { label: "Running" }, { label: "Awaiting approval" }]}
           message="The task system and background workers are built in M2a."
         />
-        <PlaceholderPanel
-          title="Client overview"
-          icon={Building2}
-          milestone="M1"
-          metrics={[{ label: "Active clients" }, { label: "Onboarding" }]}
-          message="Client accounts and brand profiles are introduced in M1."
-        />
+        <ClientOverviewPanel />
         <PlaceholderPanel
           title="Usage & cost"
           icon={Coins}
@@ -51,12 +46,7 @@ export function DashboardPage() {
         />
       </div>
 
-      <PlaceholderPanel
-        title="Recent activity"
-        icon={History}
-        milestone="M1"
-        message="Activity will appear here once audit logging (M1) and task events (M2) are recording real actions. Nothing is shown until then."
-      />
+      <RecentActivityPanel />
     </div>
   );
 }

@@ -37,7 +37,7 @@ not an impressive demo.
 | Milestone | Objective | Depends on | Status |
 | --- | --- | --- | --- |
 | **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
-| **M1** | Authentication, RBAC and client management | M0 | ADRs 003–007 accepted; implementation awaiting owner go-ahead |
+| **M1** | Authentication, RBAC and client management | M0 | Implemented in 6 tested stages; awaiting owner acceptance |
 | **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | Not started |
 | **M3** | COO and first specialized AI employees | M2 | Not started |
 | **M4** | Marketing and creative production | M3 | Not started |
@@ -160,3 +160,5 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | Approved RLS requirements: dedicated non-owner, non-superuser, no-BYPASSRLS app role; FORCE RLS; transaction-local context; fail closed on missing or invalid context. |
 | 2026-11-11 | Approved isolation test matrix (each layer tested on its own), including background workers and database jobs not inheriting context through pooled connections. |
 | 2026-11-11 | ADR-003 to ADR-007 accepted. Rulings: one-time setup links (hashed, 24 h, single use); owner automatic client access, enforced by app authorization **and** RLS and always audited; sessions 30 min idle / 12 h absolute (never extended); 2FA required before real client data enters staging; `openapi-fetch` with generated types; every client-scoped request audited. Principles A (no implicit identity), B (authorization at execution time) and C (fail closed) are binding. M1 implementation not yet authorized. |
+| 2026-11-11 | M1 implementation authorized in six tested stages. Owner condition: prove the database itself prevents cross-client access, not only the API. |
+| 2026-11-11 | ADR-006 Amendment 1 (owner decision): owners/admins see the client directory; client data still requires a grant or the owner rule. |

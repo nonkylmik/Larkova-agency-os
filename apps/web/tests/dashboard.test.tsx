@@ -12,7 +12,7 @@ describe("dashboard", () => {
     mockApi(healthyApi);
     renderApp();
 
-    expect(screen.getByLabelText("Loading system status")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Loading system status")).toBeInTheDocument();
 
     const card = await screen.findByRole("region", { name: "System status" });
     expect(await within(card).findByLabelText("Database: ok")).toBeVisible();
@@ -44,13 +44,15 @@ describe("dashboard", () => {
   it("shows an error state with retry when the API is unreachable", async () => {
     const user = userEvent.setup();
     const fetchMock = mockApi({
+      ...healthyApi,
       "/api/v1/health": "network-error",
       "/api/v1/health/ready": "network-error",
       "/api/v1/system/info": "network-error",
     });
     renderApp();
 
-    const alert = await screen.findByRole("alert");
+    const card = await screen.findByRole("region", { name: "System status" });
+    const alert = await within(card).findByRole("alert");
     expect(within(alert).getByText("Status unavailable")).toBeVisible();
     expect(within(alert).getByText(/could not reach the Larkova API/)).toBeVisible();
     expect(topbarStatus()).toHaveTextContent("API unreachable");
@@ -67,11 +69,9 @@ describe("dashboard", () => {
     for (const [title, milestone] of [
       ["Workforce overview", "M3"],
       ["Task overview", "M2"],
-      ["Client overview", "M1"],
       ["Usage & cost", "M2"],
-      ["Recent activity", "M1"],
     ] as const) {
-      const panel = screen.getByRole("region", { name: title });
+      const panel = await screen.findByRole("region", { name: title });
       expect(within(panel).getByText(`Planned · ${milestone}`)).toBeVisible();
       expect(within(panel).queryByText(/\d/, { selector: "dd" })).not.toBeInTheDocument();
     }

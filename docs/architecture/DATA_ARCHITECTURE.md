@@ -1,16 +1,10 @@
 # Data Architecture
 
-> **Superseded in part by accepted ADRs (2026-11-11):** identity, organizations, client grants,
-> sessions and audit fields follow [ADR-003](../decisions/ADR-003-IDENTITY-AND-ACCESS-MODEL.md),
-> [ADR-004](../decisions/ADR-004-AUTHENTICATION-AND-SESSIONS.md) and
-> [ADR-005](../decisions/ADR-005-AUTHORIZATION-RBAC-AND-AUDIT.md) (code-defined roles replace the
-> `roles`/`user_roles` tables below). Isolation follows
-> [ADR-006](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md): RLS is **mandatory**, not optional.
-> This document is rewritten to match during M1 implementation.
->
-> Status: **design only.** M0 ships an empty baseline migration and no domain tables.
-> Entities below are implemented milestone by milestone (see [ROADMAP](../ROADMAP.md)),
-> each through its own Alembic migration and with tests.
+> Status: **M1 implemented** for identity, organizations, clients, brand profiles, sessions,
+> setup tokens and audit logs (migrations `0002`–`0004`). Later entities are design only and are
+> implemented milestone by milestone, each with its own migration and tests.
+> Binding decisions: [ADR-003](../decisions/ADR-003-IDENTITY-AND-ACCESS-MODEL.md) to
+> [ADR-006](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md).
 
 ## 1. Conventions
 
@@ -30,9 +24,12 @@
 
 ```mermaid
 erDiagram
-    users }o--o{ roles : "user_roles"
-    users ||--o{ client_memberships : has
-    clients ||--o{ client_memberships : has
+    organizations ||--o{ organization_memberships : has
+    users ||--o{ organization_memberships : "member of"
+    organizations ||--o{ clients : owns
+    users ||--o{ client_access_grants : holds
+    clients ||--o{ client_access_grants : grants
+    users ||--o{ user_sessions : has
     clients ||--|| brand_profiles : has
     agent_definitions ||--o{ agent_instances : "instantiated as"
     clients ||--o{ agent_instances : "assigned to"
@@ -52,26 +49,30 @@ erDiagram
 
 ## 3. Entities
 
-### Identity and access (M1)
+### Identity and access (implemented, M1)
 
-**users**: platform users (agency staff, later client users).
-`id, email (unique, citext), password_hash, display_name, status (active|disabled), last_login_at, created_at, updated_at`
+**users**: global identity; grants no access by itself.
+`id, email (unique, lower-case), display_name, password_hash (null until setup), status (active|disabled), security_stamp, created_at, updated_at, last_login_at`. No RLS (accessed only by the auth service).
 
-**roles**: named permission sets (e.g. `owner`, `admin`, `operator`, `client_viewer`).
-`id, key (unique), name, description`; permissions are code-defined constants mapped to roles (`role_permissions`).
+**organizations**: the agency; outer tenancy boundary. `id, name, slug (unique), created_at`. RLS.
 
-**user_roles**: global role assignments. `user_id, role_id`.
+**organization_memberships**: `id, organization_id, user_id, role (owner|admin|member), status (active|suspended), created_at`; unique `(organization_id, user_id)`. RLS.
 
-**client_memberships**: scopes a user to specific clients with a client-level role.
-`id, user_id, client_id, role (text), created_at`. This is the basis of client data isolation.
+Roles and permissions are **code constants** (`app/modules/auth/permissions.py`), not tables (ADR-005).
 
-### Clients (M1)
+**user_sessions**: `id, user_id, token_hash (SHA-256, unique), csrf_token, security_stamp, created_at, last_seen_at, idle_expires_at, absolute_expires_at, revoked_at, revoked_reason, ip_address, user_agent`. No RLS.
 
-**clients**: the agency's customers; the tenancy root.
-`id, name, slug (unique), status (prospect|active|paused|offboarded), primary_contact_email, timezone, created_at, updated_at`
+**user_setup_tokens**: `id, user_id, token_hash (unique), created_by_user_id, created_at, expires_at, used_at, invalidated_at`. No RLS.
 
-**brand_profiles**: one per client; grounds every AI output in the client's brand.
-`id, client_id (unique), positioning, voice_and_tone, audiences (JSONB), value_propositions (JSONB), forbidden_claims (JSONB), visual_guidelines (JSONB), version, updated_at`
+**platform_bootstrap**: singleton (`id = 1`) recording the first-owner bootstrap: `organization_id, owner_user_id, created_at`. No RLS.
+
+### Clients (implemented, M1)
+
+**clients**: `id, organization_id, name, slug, status (active|archived), created_at, updated_at`; unique `(organization_id, slug)` and `(organization_id, id)` (target of composite FKs). RLS: directory rows for owners/admins, otherwise grant holders.
+
+**client_access_grants**: `id, organization_id, client_id, user_id, role (client_manager|client_editor|client_viewer), granted_by_user_id, created_at`; unique `(client_id, user_id)`; composite FK `(organization_id, client_id) → clients`. RLS: organization-scoped reads; only owners/admins write, never for themselves.
+
+**brand_profiles**: client DATA, one per client. `id, organization_id, client_id (unique), positioning, voice_and_tone, audiences, value_propositions, forbidden_claims (JSONB lists), version, updated_by_user_id, updated_at`; composite FK to clients. RLS: exactly the client in context, and only with a grant or the owner rule verified by the database.
 
 ### AI workforce (M2c / M3)
 
@@ -120,23 +121,13 @@ erDiagram
 `id, source, company_name, contact_name, contact_email, status (new|researched|qualified|contacted|meeting|won|lost), score, notes, consent_basis, owner_user_id, created_at, updated_at`
 Leads are agency-level (not client-scoped) because the agency is selling for itself.
 
-### Audit (M1 onwards)
+### Audit (implemented, M1)
 
-**audit_logs**: append-only security and compliance trail.
-`id, occurred_at, actor_type (user|agent|system), actor_id, client_id (nullable), action (e.g. client.update, approval.decide, integration.connect), target_type, target_id, request_id, ip_address, metadata (JSONB)`
-Never contains secrets or full credential payloads.
+**audit_logs**: append-only. `id, occurred_at, organization_id, client_id, actor_kind (user|system|agent|unauthenticated), actor_id, on_behalf_of_user_id, action, resource, target_id, outcome (success|denied|failure), access_basis (grant|owner|directory), request_id, ip_address, user_agent, metadata (allow-listed keys)`. Application role: INSERT/SELECT only. RLS: organization-scoped.
 
-## 4. Client isolation strategy
+## 4. Client isolation strategy (implemented, M1)
 
-1. **Schema**: `client_id NOT NULL` on every client-owned table, indexed, usually leading composite indexes.
-2. **Application**: repositories take a required client context; there is no "query all clients"
-   method outside explicitly privileged admin services.
-3. **Tests**: each client-scoped repository has a cross-client access test.
-4. **Database (optional, later)**: PostgreSQL Row-Level Security as defence in depth, evaluated by ADR before production.
-
-## 5. What exists in M0
-
-- `app/database/base.py`: declarative `Base` with naming convention.
-- `migrations/versions/0001_baseline.py`: an intentionally empty baseline revision that
-  proves the migration pipeline works end-to-end.
-- No domain tables.
+1. **Schema**: tenant columns on every tenant table; composite FKs; per-organization uniqueness.
+2. **Application**: the client gate (`client_context`) and organization permissions; repositories load data under the bound context.
+3. **Database**: RLS enabled **and forced** on all tenant tables, with policies that verify the grant/owner/directory rules themselves (ADR-006, migration `0004`).
+4. **Tests**: `tests/integration/test_isolation.py` proves refusal at the database level and with each layer disabled in turn.
