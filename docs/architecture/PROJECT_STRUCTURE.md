@@ -90,11 +90,10 @@ All reserved; responsibilities in SYSTEM_ARCHITECTURE §6.
 | Python 3.12+ | Python 3.13 in Docker, CI and `.python-version`; `requires-python >=3.12` | Current stable; 3.12 remains supported. |
 | — | uv as Python package manager | Fast, lockfile-based, reproducible installs. |
 | SQLAlchemy driver | asyncpg (single driver for app and Alembic) | psycopg's async mode does not work on Windows' default event loop; asyncpg works on all platforms. |
-| TypeScript | Pinned to 6.0.x (not 7.x) | typescript-eslint supports TypeScript < 6.1. |
+| TypeScript | Pinned to exactly 5.9.3 | The newest version every tool officially supports: `openapi-typescript` 7.x declares a `^5` peer range and `typescript-eslint` supports < 6.1. Pinning removed the earlier npm `overrides` workaround. Revisit when `openapi-typescript` ships TypeScript 6/7 support (owner decision, 2026-11-11). |
 | `audit` module | New module (not in the M0 list) | Audit is cross-cutting and owned by neither auth nor clients. |
 | Members API | Lives in `modules/auth/members.py` | Membership is part of the identity model (ADR-003). |
 | Generated types location | `apps/web/src/generated/` | ADR-007 (single consumer; avoids workspaces). |
-| `openapi-typescript` | Runs on TypeScript 6 via a scoped npm `overrides` entry | Its declared peer range is `^5`; no TS 6 release exists yet. Output is type-checked in CI. |
 | `pytest-asyncio` | Dev dependency | Async database tests without hand-written event-loop plumbing. |
 | Integration test database | Always `<POSTGRES_DB>_test` | Tests truncate tables; development data must never be touched. |
 | `alembic.ini` | No `timezone` setting | Windows lacks the IANA timezone database; it only affected comment dates. |

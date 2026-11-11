@@ -26,7 +26,7 @@ central dashboard.
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript 6, Vite 8, Tailwind CSS 4, shadcn/ui pattern, React Router 8, TanStack Query 5, openapi-fetch + generated types, Vitest 5, ESLint 10 |
+| Frontend | React 19, TypeScript 5.9, Vite 8, Tailwind CSS 4, shadcn/ui pattern, React Router 8, TanStack Query 5, openapi-fetch + generated types, Vitest 5, ESLint 10 |
 | Backend | Python 3.13 (≥ 3.12 supported), FastAPI, Pydantic v2, SQLAlchemy 2.1 (async, asyncpg), Alembic, Argon2id (argon2-cffi), Pytest, Ruff, uv |
 | Data | PostgreSQL 18 with forced row-level security, Redis 8 (rate limiting) |
 | Infrastructure | Docker, Docker Compose, GitHub Actions |
