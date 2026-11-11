@@ -15,6 +15,16 @@ from app.modules.clients.models import BrandProfile, Client, ClientAccessGrant
 DEFAULT_PASSWORD = "test-only-correct-horse-not-a-secret"
 
 
+_DEFAULT_HASH: list[str] = []
+
+
+async def _default_hash() -> str:
+    """Hash the shared test password once per run (Argon2id is deliberately slow)."""
+    if not _DEFAULT_HASH:
+        _DEFAULT_HASH.append(await hash_password(DEFAULT_PASSWORD))
+    return _DEFAULT_HASH[0]
+
+
 @dataclass
 class Seeded:
     organization_id: uuid.UUID
@@ -41,6 +51,8 @@ async def create_user(
     password_hash: str | None = None,
 ) -> Seeded:
     user_id = uuid.uuid4()
+    if password_hash is None and password == DEFAULT_PASSWORD:
+        password_hash = await _default_hash()
     hashed = password_hash or (await hash_password(password) if password else None)
     async with AsyncSession(admin) as db, db.begin():
         db.add(
