@@ -70,3 +70,32 @@ def test_every_client_scoped_route_goes_through_a_client_gate(app: FastAPI) -> N
         and not any(name.startswith("client_") for name in gate_names(dependant))
     ]
     assert ungated == []
+
+
+def test_every_route_declares_a_response_model_or_no_content(app: FastAPI) -> None:
+    """ADR-007: no undocumented response shapes in the contract."""
+    missing = [
+        f"{context.path} {sorted(context.methods or ())}"
+        for context in iter_route_contexts(app.routes)
+        if isinstance(context.route, APIRoute)
+        and context.route.response_model is None
+        and context.route.status_code != 204
+    ]
+    assert missing == []
+
+
+def test_operation_ids_are_unique_and_stable(app: FastAPI) -> None:
+    operation_ids = [
+        operation["operationId"]
+        for path in app.openapi()["paths"].values()
+        for operation in path.values()
+    ]
+    assert len(operation_ids) == len(set(operation_ids))
+    assert "auth_login" in operation_ids and "clients_list_clients" in operation_ids
+
+
+def test_openapi_contract_is_up_to_date() -> None:
+    from app.openapi import DEFAULT_OUTPUT, render
+
+    assert DEFAULT_OUTPUT is not None and DEFAULT_OUTPUT.exists(), "run `python -m app.openapi`"
+    assert DEFAULT_OUTPUT.read_text(encoding="utf-8") == render(), "run `python -m app.openapi`"

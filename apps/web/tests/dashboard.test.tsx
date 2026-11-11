@@ -27,7 +27,10 @@ describe("dashboard", () => {
       ...healthyApi,
       "/api/v1/health/ready": {
         status: 503,
-        body: { status: "not_ready", checks: { database: "unavailable", redis: "ok" } },
+        body: {
+          status: "not_ready",
+          checks: { database: "unavailable", database_security: "ok", redis: "ok" },
+        },
       },
     });
     renderApp();

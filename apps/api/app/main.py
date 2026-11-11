@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.routing import APIRoute
 
 from app import __version__
 from app.api import api_v1_router
@@ -24,6 +25,11 @@ from app.database.security import verify_database_security
 from app.database.session import create_engine, create_session_factory
 
 logger = logging.getLogger(__name__)
+
+
+def operation_id(route: APIRoute) -> str:
+    """Stable OpenAPI operation ids: ``{tag}_{function}`` (ADR-007)."""
+    return f"{route.tags[0]}_{route.name}" if route.tags else route.name
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -60,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/api/docs" if docs_enabled else None,
         redoc_url=None,
         openapi_url="/api/openapi.json" if docs_enabled else None,
+        generate_unique_id_function=operation_id,
     )
     app.state.settings = settings
 

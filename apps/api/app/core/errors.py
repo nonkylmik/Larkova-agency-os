@@ -15,11 +15,31 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import request_id_var
 
 logger = logging.getLogger(__name__)
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    details: list[Any]
+    request_id: str
+
+
+class ErrorEnvelope(BaseModel):
+    """Shape of every error response (documented in the OpenAPI contract)."""
+
+    error: ErrorBody
+
+
+ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    "4XX": {"model": ErrorEnvelope, "description": "Client error"},
+    "5XX": {"model": ErrorEnvelope, "description": "Server error"},
+}
 
 
 class AppError(Exception):

@@ -31,7 +31,7 @@ export const healthyApi = {
   "/api/v1/health": { status: 200, body: { status: "ok" } },
   "/api/v1/health/ready": {
     status: 200,
-    body: { status: "ready", checks: { database: "ok", redis: "ok" } },
+    body: { status: "ready", checks: { database: "ok", database_security: "ok", redis: "ok" } },
   },
   "/api/v1/system/info": {
     status: 200,
