@@ -167,3 +167,64 @@ Changing assignments still requires `client_access:manage`.
 
 **Tests:** role matrix with explicit 403/404 cases for every role; audit of both denial kinds;
 listing visible to owner, admin and client manager; editors, viewers and members refused.
+
+## Amendment 2 (proposed, M2a Stage 0, awaiting owner review): task permissions and audit
+
+Context: ADR-009 introduces client-scoped tasks executed by a background worker on the creator's
+authority. This amendment adds the permissions, their role mapping, endpoint authorization and the
+audit actions. It changes nothing else in this ADR or in Amendment 1.
+
+**New client-scope permissions** (code constants in `app/modules/auth/permissions.py`):
+`task:read`, `task:create`, `task:cancel`, `usage:read`.
+
+| Role | Task permissions |
+| --- | --- |
+| `client_manager` (and owners, through the owner rule) | `task:read`, `task:create`, `task:cancel` (any task of the client), `usage:read` |
+| `client_editor` | `task:read`, `task:create`, `task:cancel` (**own tasks only**; another user's task → 403) |
+| `client_viewer` | `task:read` |
+| Owners/admins with directory visibility only | none (consistent with ADR-006 Amendment 1) |
+
+**Endpoints** (under `/api/v1`; all authenticated; Pydantic schemas; CSRF protection on
+POST/PUT/PATCH/DELETE; client routes go through `client_context`, so 404 = no authorization to
+access the client and 403 = operation not permitted, per Amendment 1):
+
+| Endpoint | Permission |
+| --- | --- |
+| `GET /task-types` | active member (lists the enabled types and their input schema) |
+| `POST /clients/{client_id}/tasks` | `task:create` **plus** the type's required permissions (`Idempotency-Key`; 202 / 200 replay / 409 key conflict / 422 / 429) |
+| `GET /clients/{client_id}/tasks`, `…/{task_id}`, `…/{task_id}/events`, `…/{task_id}/executions` | `task:read` |
+| `POST /clients/{client_id}/tasks/{task_id}/cancel` | `task:cancel` (editors: own tasks only); 200 / 202 / 409 |
+| `GET /clients/{client_id}/usage` | `usage:read` |
+
+**Authorization at execution time** (ADR-003 principle B, rule 3). When the worker runs a task:
+effective permissions = the task type's allowed permissions ∩ the creator's **current** client
+permissions, which must include `task:create` and every permission the type requires. This is
+re-evaluated at claim and in every unit of work that accesses client data (ADR-009 §6), and RLS
+checks the creator's live grant or owner rule on every statement. A creator who is downgraded,
+loses a grant, is disabled or suspended therefore stops their queued and running work:
+
+- still visible but insufficient permissions → claim, attempt `denied`, `running → failed`
+  (`authorization_revoked`) (D23);
+- no longer visible (no grant) → the worker writes nothing; the scheduler fails the task
+  (`queued → failed`, `authorization_revoked`) through the narrowly permitted transition in ADR-006
+  Amendment 3.
+
+**Audit actions** (append-only `audit_logs`; metadata keys allow-listed per action; no payloads):
+
+| Action | Actor | Allowed metadata |
+| --- | --- | --- |
+| `task.create` | user | `task_id`, `task_type` |
+| `task.cancel` | user | `task_id`, `from_status` |
+| `task.execution_denied` | `system` (`actor_id` = task type key), `on_behalf_of_user_id` = creator | `task_id`, `attempt` |
+| `task.orphan_failed` | `system` (`tasks.scheduler`) | `task_id` |
+| `task.lease_expired` | `system` (`tasks.scheduler`) | `task_id`, `attempt` |
+
+Every client-scoped request is still audited as `client.access` by `client_context`. Routine
+executions are recorded in `task_events`, not in the audit log, to keep audit volume proportionate.
+Worker- and scheduler-side entries put the task's correlation ID in `request_id`.
+
+**Tests:** the full role × endpoint matrix with explicit 403 and 404 cases; editors cancelling
+another user's task → 403; directory-only admins → 403 on task data; another organization → 404;
+execution-time revocation for each of: grant removed, role downgraded, user disabled, membership
+suspended (denied, failed, audited, handler never runs); audit rows carry the correct actor, outcome
+and correlation ID and no payload values.
