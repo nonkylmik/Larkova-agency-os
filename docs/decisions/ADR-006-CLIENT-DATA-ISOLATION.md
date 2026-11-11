@@ -224,24 +224,45 @@ immediately; the reader role cannot log in, cannot bypass RLS and owns only that
 **API level with the application gate bypassed:** the access listing shows only the caller's own
 assignment, proving RLS enforces the rule on its own.
 
-## Amendment 3 (proposed, M2a Stage 0, awaiting owner review): task tables, scheduler identity and provisioning
+## Amendment 3 (accepted by the owner, 2026-11-11; implementation not yet authorized): task tables, scheduler identity and provisioning
 
 Context: ADR-009 adds five client-scoped tables and a scheduler that must find stale work across
 all clients without being able to read client content. Under forced RLS a process without an acting
 user sees no client rows, so the scheduler needs a narrowly privileged path. This amendment defines
 that path, the provisioning that creates it, and the assertions that keep it narrow. The behaviours
-cited were verified on PostgreSQL 18.6 during planning (proposal revisions 6–10) on disposable
-instances; the Stage 2–5 tests re-establish each of them. §1's statement that no role with
-`BYPASSRLS` exists outside the test suite still holds.
+cited were verified on PostgreSQL 18.6 during planning (proposal revisions 6–10) and during this
+revision, on disposable instances; the Stage 2–5 tests re-establish each of them. §1's statement
+that no role with `BYPASSRLS` exists outside the test suite still holds. Decision numbers:
+[M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
+
+### A3.0 Clarification of §4 (documentation only; no behaviour change)
+
+§4 summarises `app.client_access_allowed()` as "holds a grant … or is an active owner". The
+implemented helpers (migration `0004`) are stricter, and this is the binding definition:
+
+- `app.acting_user_has_org_role(roles)`: a membership in the current organization for the acting
+  user with `organization_memberships.status = 'active'` **and** `users.status = 'active'` **and**
+  a role in `roles`.
+- `app.acting_user_has_grant(client)`: a grant on the client in the current organization for the
+  acting user, joined to that user's membership with `status = 'active'` **and** the user with
+  `status = 'active'`.
+- `app.client_access_allowed()`: a client is in context **and** (owner by the first helper **or**
+  a grant by the second).
+
+So a disabled user, or a user whose membership is suspended or removed, is refused by RLS even if a
+grant row survives. M1 has no test exercising these status conditions **at the database level**;
+M2a Stage 2 adds them (A3.7). The accepted M1 sections are not edited.
 
 ### A3.1 New tenant tables
 
 `tasks`, `task_events`, `task_executions`, `task_execution_steps`, `usage_entries`: each carries
 `organization_id` and `client_id`, has RLS **enabled and forced** with the same `client_isolation`
-policy as `brand_profiles` (§4), and uses composite foreign keys (`(client_id, task_id) →
+condition as `brand_profiles` (§4), and uses composite foreign keys (`(client_id, task_id) →
 tasks(client_id, id)`, and so on). `task_events`, `task_execution_steps` and `usage_entries` are
 append-only for `larkova_app` (`INSERT`/`SELECT` only). The catalog test (§5) covers them
-automatically.
+automatically. **Every policy on these five tables is scoped to named roles** (`TO larkova_app,
+larkova_migrator` for the application policies; `TO larkova_task_dispatcher` for the dispatcher's),
+never `TO PUBLIC`, so no policy applies to a role it was not written for.
 
 ### A3.2 Database identities
 
@@ -276,18 +297,112 @@ columns only (`task_id`, `organization_id`, `client_id`, `created_by_user_id`,
 trigger rejection, aborts the whole pass, the pass is retried at the next interval on fresh
 snapshots, and no messages are sent for an aborted pass (D26).
 
-**Column grants for `larkova_task_dispatcher`:** `tasks` `SELECT`/`UPDATE` on scheduling columns
-only (identifiers, creator, status, attempts, `scheduled_for`, `last_dispatched_at`, lease fields,
-`cancel_requested_at`, `last_event_seq`, `dispatch_generation`, error fields, timestamps), **never
-`payload`, `result` or `title`**; `task_executions` `SELECT (id, task_id, status, lease_token)`,
-`UPDATE (status, finished_at, error_code)`; `INSERT` only on `task_events` and `audit_logs`; minimal
-`SELECT` columns on `client_access_grants`, `organization_memberships` and `users`.
+**The access helper (exact definition).** `dispatch.creator_has_client_access(p_user, p_org,
+p_client)` returns true if, and only if: `users.status = 'active'` for `p_user`; **and** an
+`organization_memberships` row (`p_org`, `p_user`) has `status = 'active'`; **and** either that
+membership's role is `owner`, or a `client_access_grants` row (`p_org`, `p_client`, `p_user`)
+exists. (That the client belongs to `p_org` is already guaranteed by the task row's composite
+foreign key `(organization_id, client_id) → clients`, so the helper needs no access to `clients`.)
+This is the same rule as A3.0 and ADR-009 §1, with
+the user, organization and client passed as arguments instead of read from the context. A test
+proves equivalence with `app.client_access_allowed()` on every combination (A3.7).
 
-**Policies, all scoped `TO larkova_task_dispatcher`:** `tasks` `SELECT USING (status IN
-('queued','running'))` and `UPDATE … WITH CHECK (status IN ('queued','failed','cancelled'))`;
-`task_executions` `running` → `lost` only; `task_events` and `audit_logs` insert only with actor
-`system`/`tasks.scheduler` (audit: `task.orphan_failed`, `task.lease_expired`); grants and
-memberships `SELECT USING (true)`, limited by the column grants. None apply to `larkova_app`.
+**RLS semantics this design relies on (verified on PostgreSQL 18.6):**
+
+1. With an `UPDATE` policy but **no applicable `SELECT` policy**, an `UPDATE … WHERE` silently
+   affects **zero rows** (exit status 0).
+2. When an `UPDATE` reads existing rows, the **updated** row must also satisfy the role's `SELECT`
+   policies: with `SELECT USING (status = 'running')` and `UPDATE … WITH CHECK (status = 'lost')`,
+   every `running → lost` update **fails** ("new row violates row-level security policy"), even
+   without `RETURNING`. Each `SELECT` policy therefore admits the **target** states as well as the
+   source states.
+3. An `UPDATE` of a row outside its `USING` condition silently affects zero rows.
+
+Consequently the `dispatch` functions **assert the row count of every statement** and raise on any
+unexpected count (aborting the pass, D26), and use `RETURNING` only on statements whose resulting
+rows are admitted by the `SELECT` policy.
+
+**Complete privilege and policy matrix for `larkova_task_dispatcher`** (this role has no other
+privilege on any table; there are no `DELETE` privileges and no `INSERT`/`DELETE` policies beyond
+those listed):
+
+| Table | Privileges (column-level) | `SELECT` policy | `UPDATE` `USING` | `UPDATE` `WITH CHECK` | `INSERT` `WITH CHECK` |
+| --- | --- | --- | --- | --- | --- |
+| `tasks` | `SELECT` and `UPDATE` on scheduling columns only: `id`, `organization_id`, `client_id`, `created_by_user_id`, `status`, `attempt_count`, `max_attempts`, `scheduled_for`, `last_dispatched_at`, `dispatch_generation`, `last_event_seq`, `lease_token`, `lease_owner`, `lease_expires_at`, `cancel_requested_at`, `error_code`, `error_message`, `finished_at`, `updated_at` (`UPDATE` on the mutable subset only). **No privilege on `payload`, `result`, `title`** or any other column. | `status IN ('queued','running','failed','cancelled')` (sources and targets of its transitions; `succeeded` rows are never visible) | `status IN ('queued','running')` | `status IN ('queued','failed','cancelled')` | — (no `INSERT`) |
+| `task_executions` | `SELECT (id, task_id, organization_id, client_id, status, lease_token)`; `UPDATE (status, finished_at, error_code)` | `status IN ('running','lost')` | `status = 'running'` | `status = 'lost'` | — |
+| `task_events` | `INSERT` on the event columns only; no `SELECT` (sequences come from `tasks.last_event_seq`) | — (none; inserts use no `RETURNING`) | — | — | `actor_kind = 'system' AND actor_id = 'tasks.scheduler' AND event_type IN ('dispatched','retry_scheduled','lost','failed','cancelled')` |
+| `audit_logs` | `INSERT` only | — (none; no `RETURNING`) | — | — | `actor_kind = 'system' AND actor_id = 'tasks.scheduler' AND action IN ('task.orphan_failed','task.lease_expired') AND organization_id IS NOT NULL` |
+| `client_access_grants` | `SELECT (organization_id, client_id, user_id)` | `true` (limited by the column grant) | — | — | — |
+| `organization_memberships` | `SELECT (organization_id, user_id, role, status)` | `true` (limited by the column grant) | — | — | — |
+| `users` (no RLS) | `SELECT (id, status)` | n/a | — | — | — |
+
+**How the matrix applies to an `UPDATE`** (point 2 above): the **old row** must satisfy the
+`SELECT` policy **and** `UPDATE USING`; the **new row** must satisfy `UPDATE WITH CHECK` **and** the
+`SELECT` policy. For `task_executions`: old row `running` (in `SELECT`, equals `USING`) → new row
+`lost` (equals `WITH CHECK`, in `SELECT`). Every other source state is invisible or outside `USING`
+(zero rows, which the row-count assertion turns into an error); every other target state violates
+`WITH CHECK` (error). For `tasks`: old row `queued` or `running`; new row `queued`, `failed` or
+`cancelled`; the trigger then admits only the specific transitions of ADR-009 §2.
+
+The trigger (ADR-009 §2) further restricts which transitions these updates may make. Any statement
+referencing `payload`, `result` or `title`, including inside a `dispatch` function, fails with
+SQLSTATE 42501, because the function runs with the dispatcher's privileges (tested).
+
+**`PUBLIC`-scoped M1 policies (D39).** Permissive policies apply to every role they name, and M1's
+policies on `audit_logs` and `organization_memberships` are scoped to `PUBLIC` (migration `0004`).
+A policy only matters for a role that also holds the corresponding privilege. For the dispatcher:
+
+| M1 policy | Dispatcher privilege | Effect on the dispatcher |
+| --- | --- | --- |
+| `organization_memberships.tenant_read` (`SELECT`) | `SELECT` (four columns) | OR-ed with its own `USING (true)`: adds nothing |
+| `organization_memberships` write policies | none | none |
+| `audit_logs.tenant_read` (`SELECT`) | none | none |
+| **`audit_logs.tenant_write` (`INSERT`)** | **`INSERT`** | **`WITH CHECK (organization_id IS NOT DISTINCT FROM app.current_organization_id())`. The scheduler sets no organization context, so this would let the dispatcher insert audit rows with a NULL organization and any action, bypassing its own policy above.** |
+
+**D39 (approved by the owner, 2026-11-11: principle and the exact SQL below).** Only
+`audit_logs.tenant_write` is changed. `audit_logs.tenant_read` is left as is, because the dispatcher
+holds no `SELECT` on `audit_logs` and re-scoping it would change an M1 object for no effect.
+
+```sql
+-- migration 0008, upgrade (run as larkova_migrator, the table owner)
+ALTER POLICY tenant_write ON audit_logs TO larkova_app, larkova_migrator;
+-- downgrade
+ALTER POLICY tenant_write ON audit_logs TO PUBLIC;
+```
+
+The policy's `WITH CHECK` expression is unchanged; only its role list changes. This is the
+technique migration `0005` used for `client_access_grants`.
+
+**Effect on M1 audit behaviour:** none for the roles that write audit rows. `larkova_app` (API, CLI,
+and from M2a the worker) and `larkova_migrator` keep exactly the same insert rule, including M1's
+NULL-organization pre-authentication events (login and setup attempts), which are inserted with no
+organization in context. The bootstrap superuser is unaffected (superusers bypass RLS). The
+`larkova_rls_reader` role holds no `audit_logs` privilege, so it is unaffected. The only role whose
+effective rule changes is `larkova_task_dispatcher`: after D39 its inserts must satisfy its own
+policy alone.
+
+**D39 regression tests:**
+
+1. `pg_policies` shows `tenant_write` on `audit_logs` with roles exactly `{larkova_app,
+   larkova_migrator}` and an unchanged `WITH CHECK` expression; `tenant_read` unchanged (`{public}`).
+2. As `larkova_app`: an insert with the organization in context succeeds; a NULL-organization
+   pre-authentication insert with no organization in context succeeds; an insert for another
+   organization fails. Same results before and after the migration.
+3. As `larkova_migrator`: the same three cases, with the same results before and after.
+4. The complete M1 audit test suite passes unchanged after the migration.
+5. As `larkova_task_dispatcher` (rolled-back superuser `SET ROLE` in the isolated test database):
+   a NULL-organization insert fails, an insert with any action other than `task.orphan_failed` or
+   `task.lease_expired` fails, and an insert with another actor fails. A valid `tasks.scheduler`
+   insert with an organization succeeds.
+6. Downgrade restores `{public}`, and test 2 still passes after the downgrade.
+7. **Privilege inventory.** The two tiers of assertion A11 (A3.6) are computed and must match
+   exactly: **direct** insert capability is held by exactly the superusers, `larkova_migrator`,
+   `larkova_app` and `larkova_task_dispatcher`; the only **indirect** path is
+   `larkova_scheduler` calling the two approved `dispatch` functions. Any other role, function, view
+   or rule fails the test with its name and path. This backs the statement that only the
+   dispatcher's behaviour changes with an inventory rather than an assumption about which roles
+   exist. The test runs the inventory as `larkova_app` **and** as `larkova_scheduler`, and asserts
+   identical results and unchanged privileges for both.
 
 This widens §5's rule "No `SECURITY DEFINER` functions outside the `app` schema helpers" to
 include the two reviewed definer functions in schema `dispatch` (D18). An allow-list catalog test
@@ -322,19 +437,21 @@ a defective scheduler function; the system does not rely on it to detect re-gran
 **Concurrent revocation:** a dispatch is a pointer and confers no authority. Execution authority is
 decided later on fresh snapshots: at claim (RLS and the application check), in every unit of work,
 and at every lease renewal. A revocation committed after the scheduler's check therefore produces no
-attempt and no handler run, and a later pass fails the task; one committed during a run stops it
-within one renewal interval, with no client data read on any later snapshot.
+attempt and no handler run, and a later pass fails the task; one committed during a run returns no
+client data to any later snapshot, and stops the run nominally within one renewal interval (20 s),
+at most within the lease duration (60 s) (ADR-009 §6a).
 
 ### A3.5 Provisioning
 
 **P-INV (D29).** The bootstrap administrator is a superuser, or holds `ADMIN OPTION`, as an
 admin-only membership (`admin_option`, no `inherit`, no `set`), on every managed role:
 `larkova_migrator`, `larkova_app`, `larkova_rls_reader`, `larkova_scheduler`,
-`larkova_task_dispatcher`. It holds this automatically when it created the role (PostgreSQL 16+), or
-through a one-time `GRANT <role> TO <admin> WITH ADMIN OPTION, INHERIT FALSE, SET FALSE` by a holder
-of authority (provider/superuser, or the creating admin) for a role that already existed. It is
-checked before any change and never assumed. (Without it, M1's own `ALTER ROLE … PASSWORD` already
-fails on an existing role; the check makes that explicit and explained.)
+`larkova_task_dispatcher`. It is never assumed, and it is checked differently for the two cases:
+
+| Case | Check | How the authority arises |
+| --- | --- | --- |
+| **The role already exists** | Before any change: `rolsuper(current_user) OR pg_has_role(current_user, role, 'MEMBER WITH ADMIN OPTION')` | The admin created it earlier (PostgreSQL 16+ adds the admin-only row automatically), or a holder of authority over it (provider/superuser, or its creating admin) ran once `GRANT <role> TO <admin> WITH ADMIN OPTION, INHERIT FALSE, SET FALSE`. Without it, M1's own `ALTER ROLE … PASSWORD` already fails on an existing role (verified); the check makes that explicit and explained. |
+| **The role does not exist yet** (for example `larkova_scheduler` and `larkova_task_dispatcher` on the first M2a bootstrap) | Before any change: `rolsuper(current_user) OR rolcreaterole(current_user)`. After creating it, **inside the same transaction**: the admin holds exactly an admin-only membership on it (no `inherit`, no `set`). | Bootstrap creates it after `SET LOCAL createrole_self_grant = ''`. That parameter is user-settable; if it were `set, inherit`, PostgreSQL would also give the creator a standing `SET`/`INHERIT` membership (verified). Pinning it empty yields exactly the admin-only row (verified). `CREATE ROLE` is transactional, so a later failure leaves no role and no membership row (verified). |
 
 **Database ACL authority (D27′, D32)** is a separate authority: changing a database's `PUBLIC`
 privileges requires acting as its owner (`rolsuper OR pg_has_role(current_user, datdba, 'USAGE')`).
@@ -351,14 +468,15 @@ overridable).
 
 | Step | Action | On failure |
 | --- | --- | --- |
-| 1 | P-INV check (A9) | raise; no change |
+| 1 | P-INV check for **existing** managed roles (`ADMIN OPTION`), and `CREATEROLE` (or superuser) authority for **missing** ones | raise; no change |
+| 1b | `SET LOCAL createrole_self_grant = ''`; create each missing managed role with its fixed attributes (`larkova_scheduler`: `LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOINHERIT`, password from `POSTGRES_SCHEDULER_PASSWORD`; `larkova_task_dispatcher`: `NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`); verify the admin's membership on each new role is exactly admin-only (A9). The roles now exist for steps 2b–7. | raise → rollback (role creation is undone) |
 | 2 | Inventory application database(s) (`POSTGRES_DB`, plus `_test` when bootstrapping tests) and every database with `datallowconn`, with OIDs | — |
 | 2b | **Scheduler privilege-source check (D34, D35).** From `aclexplode(coalesce(datacl, acldefault('d', datdba)))`, list every entry granting `TEMPORARY` or `CREATE` that reaches the scheduler: direct; `PUBLIC` (with grantor); through roles g with `pg_has_role(scheduler, g, 'USAGE')` or `'SET'`; plus superuser status and `datdba`. **Non-application databases:** the only permitted source is a `PUBLIC` **`TEMPORARY`** entry granted by the owner; **any `CREATE` source fails**. **Application databases:** `PUBLIC` entries granted by the owner (removed by `REVOKE ALL … FROM PUBLIC`) and the scheduler's explicit `CONNECT` from bootstrap; anything else fails, including a `PUBLIC` grant by a non-owner (not removed by the owner's revoke, verified). | raise **before any change**, with a diagnostic per database (privilege, source type, grantee, grantor, why it cannot be removed). Bootstrap never removes grants or memberships it did not create, and never revokes `CREATE`. |
 | 3 | Target set T: non-application databases where the scheduler holds `TEMPORARY` (from owner-granted `PUBLIC` entries only, after 2b) | — |
 | 4 | Authority preflight over the application database(s) and every database in T | raise before any change, listing every failing database, its owner and the remedy |
 | 5 | **Capability-based impact prediction (D33, D37)** for every login role that is not a superuser, **the bootstrap administrator included**. With E(t) = the `TEMPORARY` entries on t minus the owner-granted `PUBLIC` entries to be removed, and Reach(r) = {r} ∪ {g : `pg_has_role(r, g, 'SET')`} (chains included), r keeps capability on t if r or some g in Reach(r) is a superuser, or E(t) still holds a `PUBLIC` entry, or some g in Reach(r) satisfies `pg_has_role(g, e.grantee, 'USAGE')` for an entry e in E(t). r is affected if capable now and not afterwards. `has_database_privilege(login)` alone is never used (it misses `SET ROLE` paths, verified). Losses by Larkova's managed roles are expected by design; **every other affected (role, database) pair must match a scoped acknowledgement** (D36). | raise before any change, listing each unacknowledged pair and the exact entries to add after review |
-| 6 | Create/refresh roles (no memberships); application database `REVOKE ALL … FROM PUBLIC` (M1, unchanged); scheduler `CONNECT`; `REVOKE TEMPORARY ON DATABASE t FROM PUBLIC` for t in T. No `CREATE` revoke. | any error → rollback |
-| 7 | **Verify in the same transaction:** (a) measured capability (r superuser, or `has_database_privilege(g, t, 'TEMPORARY')` or superuser for some g in Reach(r)) — the actually-affected pairs must **exactly equal** the prediction and each be expected or acknowledged; (b) A1–A10, with **A8 the final effective-privilege check** | raise → **rollback of the whole bootstrap** (database ACL changes are transactional, verified) |
+| 6 | Refresh existing roles' attributes and passwords (no memberships); application database `REVOKE ALL … FROM PUBLIC` (M1, unchanged); scheduler `CONNECT`; `REVOKE TEMPORARY ON DATABASE t FROM PUBLIC` for t in T. No `CREATE` revoke. | any error → rollback |
+| 7 | **Verify in the same transaction:** (a) measured capability (r superuser, or `has_database_privilege(g, t, 'TEMPORARY')` or superuser for some g in Reach(r)) — the actually-affected pairs must **exactly equal** the prediction and each be expected or acknowledged; (b) A1–A11, with **A8 the final effective-privilege check** | raise → **rollback of the whole bootstrap** (database ACL changes are transactional, verified) |
 | 8 | Commit | — |
 
 **Scoped acknowledgements (D36):** `DB_PUBLIC_TEMPORARY_ACKNOWLEDGEMENTS`, a JSON list of
@@ -387,7 +505,7 @@ callable by the scheduler.
 **Finalize (bootstrap administrator), one transaction after every upgrade or downgrade (D25):**
 
 - Superuser: `ALTER FUNCTION … OWNER TO larkova_task_dispatcher` (×3); `ALTER FUNCTION …
-  SECURITY DEFINER` (×2); `GRANT EXECUTE … TO larkova_scheduler` (×2); A1–A10; commit. No
+  SECURITY DEFINER` (×2); `GRANT EXECUTE … TO larkova_scheduler` (×2); A1–A11; commit. No
   memberships or `CREATE` grant are needed.
 - Non-superuser (A9 checked first):
 
@@ -401,7 +519,7 @@ callable by the scheduler.
   REVOKE CREATE ON SCHEMA dispatch FROM larkova_task_dispatcher;
   REVOKE larkova_task_dispatcher FROM <admin>;
   REVOKE larkova_migrator        FROM <admin>;
-  -- A1–A10 after the revokes; any failure raises -> ROLLBACK
+  -- A1–A11 after the revokes; any failure raises -> ROLLBACK
   ```
 
   Verified, including with a pre-existing migrator role: committed membership rows are identical
@@ -435,6 +553,23 @@ One routine, run in bootstrap step 7, finalize, API readiness and scheduler star
 | A8 | For every database with `datallowconn`: the scheduler's effective `TEMPORARY` and `CREATE` are false (`PUBLIC` included); effective `CONNECT` is permitted. **Final effective-privilege check.** |
 | A9 | P-INV holds, and the administrator's committed memberships on managed roles are admin-only |
 | A10 | Every non-superuser login role is managed, the bootstrap administrator, or listed in `DB_CLUSTER_ACKNOWLEDGED_ROLES` (name and OID) |
+| A11 | **Audit-log insert inventory** (D39 test 7), in two tiers. **(a) Direct capability**: roles that can insert into `audit_logs` themselves, by their own or inherited privilege, through `PUBLIC`, or by `SET ROLE` to a role that can (`pg_has_role(r, g, 'SET')`, the D37 rule), are **exactly** the superusers, `larkova_migrator`, `larkova_app` and `larkova_task_dispatcher`. `larkova_scheduler` has **no** direct capability. **(b) Approved indirect capability**: the `SECURITY DEFINER` functions whose owner has direct capability are **exactly** `dispatch.claim_due_dispatches` and `dispatch.recover_expired_leases` (owner `larkova_task_dispatcher`); the only non-owner, non-superuser role with `EXECUTE` on them is `larkova_scheduler`; and no view or rule references `audit_logs`. Through this path the scheduler can only cause those two functions' inserts, which the dispatcher's `INSERT` policy restricts to `actor_id = 'tasks.scheduler'`, the actions `task.orphan_failed` and `task.lease_expired`, and a non-NULL organization (A3.3, D39). It cannot insert arbitrary audit rows. |
+
+**How the assertions run (binding).** API readiness runs them as `larkova_app`, scheduler startup
+as `larkova_scheduler`, and bootstrap and finalize as the bootstrap administrator. **No identity
+receives any privilege in order to run them.** Every check reads only `pg_catalog` (for example
+`pg_roles`, `pg_auth_members`, `pg_class`, `pg_namespace`, `pg_proc`, `pg_depend`, `pg_database`,
+`pg_policy`) and calls the privilege-inquiry functions (`has_table_privilege`,
+`has_function_privilege`, `has_database_privilege`, `has_schema_privilege`, `pg_has_role`) with
+**OIDs obtained from those catalogs**, never with schema-qualified names. This is required, not
+stylistic: resolving `'public.audit_logs'` by name fails for `larkova_scheduler` with "permission
+denied for schema public", because it has no `USAGE` on `public` (measured). By the same mechanism,
+`'dispatch.…'` names would fail for `larkova_app`, which has no `USAGE` on `dispatch` (inferred, not
+separately measured; the OID-based form avoids the issue either way). Verified on PostgreSQL 18.6 with
+the designed privileges: the OID-based A11 inventory returned the identical, correct result under
+both identities; the name-based form failed for the scheduler; and neither identity's privileges
+changed (the scheduler still had no `USAGE` on `public` and no `INSERT` on `audit_logs`, and its
+direct `INSERT` and `SELECT` attempts were refused).
 
 ### A3.7 Required tests (real PostgreSQL; harness rule of ADR-009 §11)
 
@@ -447,6 +582,22 @@ One routine, run in bootstrap step 7, finalize, API readiness and scheduler star
 - **Trigger and transitions:** `queued → failed` refused (23514) for `larkova_app`, the migrator, the
   dispatcher with a creator who still has access, and with any other error code or changed field; the
   role check precedes any `dispatch` reference; the full transition matrix per role.
+- **Policy matrix:** for each row and command of the A3.3 matrix, the permitted transition succeeds
+  with the expected row count, and every other one either fails or affects zero rows, which the
+  function's row-count assertion turns into an error. This includes regression tests for the
+  measured semantics: a missing `SELECT` policy yields zero rows; a `SELECT` policy that omits the
+  target state makes the `UPDATE` fail. Statements referencing `payload`, `result` or `title` fail
+  with 42501 inside the functions. With D39 applied, the dispatcher cannot insert an audit row with
+  a NULL organization or any other action, and `larkova_app`/`larkova_migrator` audit behaviour is
+  unchanged.
+- **Current authority at the database level (A3.0):** with a surviving grant row, a disabled user,
+  a suspended membership and a removed membership each make RLS return no rows from
+  `brand_profiles` and the five task tables, and make `dispatch.creator_has_client_access` return
+  false; the equivalence matrix of ADR-009 §11 passes.
+- **Role creation:** first bootstrap by a non-superuser admin creates the two new roles with
+  admin-only membership; with a session-level `createrole_self_grant = 'set, inherit'`, bootstrap
+  still produces admin-only membership; a failure after role creation leaves neither role nor
+  membership row; an admin without `CREATEROLE` is refused before any change.
 - **Snapshots and isolation:** a real concurrent re-grant committed while the transition `UPDATE`
   waits on a row lock makes the trigger raise 23514 (READ COMMITTED); a pass that hits a real
   mid-pass error changes nothing and sends nothing; dispatch functions and trigger branches raise

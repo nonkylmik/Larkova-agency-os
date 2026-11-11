@@ -1,6 +1,9 @@
 # ADR-009: Tasks, execution guarantees, execution records and usage ledger
 
-- **Status:** Proposed (M2a Stage 0, awaiting owner review)
+- **Status:** **Accepted** (owner, 2026-11-11) at the architecture and decision-documentation level.
+  Implementation is not authorized by this acceptance; every implementation detail must still be
+  demonstrated by the tests this ADR requires. Decision numbers:
+  [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
 - **Date:** 2026-11-11
 - **Deciders:** Project owner; Principal Software Architect (AI-assisted)
 - **Supersedes:** — (replaces the M2a/M2c *design sketches* for `tasks`, `task_events`,
@@ -32,7 +35,19 @@ re-establish every behaviour this ADR relies on.
   and `brand_profile.completeness_check` (read-only; D8).
 - **Authority:** a task executes on its **creator's current authority** (D5, ADR-003 rule 3). The
   handler runs as `Principal.system("<type key>", organization_id, on_behalf_of_user_id=creator)`
-  with the client in context, so RLS checks the creator's live grant/owner rule on every statement.
+  with the client in context, so RLS checks the creator's live authority on every statement.
+- **Current authority (one definition, used everywhere).** The creator has current authority over
+  the client if, and only if: `users.status = 'active'`, **and** an `organization_memberships` row
+  for (organization, creator) has `status = 'active'`, **and** either that membership's role is
+  `owner` or a `client_access_grants` row exists for (organization, client, creator). The client
+  role is the grant's role, or `client_manager` for owners. This is exactly what M1's RLS helpers
+  `app.acting_user_has_org_role` and `app.acting_user_has_grant` already evaluate (migration
+  `0004`), what the scheduler's `dispatch.creator_has_client_access` evaluates (ADR-006 Amendment
+  3), and what the worker's authority resolver evaluates. The API path is consistent: a disabled
+  user's session is revoked and only an active membership is loaded. An equivalence test proves the
+  three database/worker evaluations agree on every combination (§11).
+- **Read scope:** which tasks a user may list or read is defined in ADR-005 Amendment 2 (decision
+  D38).
 - **Message** (ADR-008): `{task_id, organization_id, client_id, created_by_user_id,
   dispatch_generation}`. It grants nothing; every field is checked against the task row.
 
@@ -44,7 +59,7 @@ SQLSTATE 23514. "DB role" is `current_user` when the trigger fires.
 | From → To | Who (DB role) | Conditions |
 | --- | --- | --- |
 | *(insert)* → `queued` | `larkova_app` (API) | `attempt_count = 0`, `dispatch_generation = 1`, no lease |
-| `queued → queued` | `larkova_app` (early re-send), `larkova_task_dispatcher` (new generation) | generation the same or +1; only dispatch bookkeeping changes |
+| `queued → queued` | `larkova_task_dispatcher` only (new generation) | generation exactly +1; only `dispatch_generation`, `last_dispatched_at`, `scheduled_for` and `updated_at` change. (A worker re-sending an early message with the same generation, D22, changes no row.) |
 | `queued → running` | `larkova_app` (worker claim) | `attempt_count + 1`; new lease token; generation unchanged |
 | `queued → cancelled` | `larkova_app` (API cancel) | `cancel_requested_at` set |
 | `queued → failed` | **`larkova_task_dispatcher` only** | `error_code = 'authorization_revoked'`; attempts, generation, lease and payload unchanged; `finished_at` set; the creator has no access on the trigger's own snapshot (ADR-006 Amendment 3) |
@@ -125,14 +140,68 @@ inserts, then commit; it creates the lease, so no lease check precedes it.
 
 ### 6. Transaction boundaries and isolation
 
-- **No database transaction stays open while a handler runs.**
-- Client-data access goes through `execution.unit_of_work()`: a **new** `run_in_context` transaction
-  (`READ ONLY` in M2a) that first checks the lease and **re-checks the creator's authorization from
-  the database**, then runs the work and commits. RLS checks again on every statement.
-- Steps are written in their own guarded transactions. Lease renewal runs every `lease/3` on its
-  **own connection**.
-- The worker engine sets `idle_in_transaction_session_timeout` and `statement_timeout` per
-  connection (D16), not on the shared `larkova_app` role. Pool size: worker threads × 2.
+**The rule:** no database transaction spans the handler's execution. A handler runs **outside any
+transaction**, and touches client data only through **units of work**, each a separate, short,
+bounded transaction.
+
+**Unit of work (definition).** `execution.unit_of_work()` is one **new** `run_in_context`
+transaction, `READ ONLY` in M2a, wrapping **one bounded read operation** (one service-function call,
+for example "load the brand profile"). A handler that needs several reads uses several units, one
+after another; units never nest and never overlap within one attempt. Each unit:
+
+1. begins a new transaction under the delegated context (RLS applies to every statement);
+2. **checks the lease** (current token, `status='running'`, `lease_expires_at > clock_timestamp()`)
+   and **re-resolves the creator's current authority and effective permissions** (§1, ADR-005
+   Amendment 2) inside the same transaction; on failure it raises `LeaseLost` or
+   `AuthorizationLost` before any client-data statement runs;
+3. runs the operation, which may contain **only database statements**: no external I/O, no
+   sleeping, no awaiting other work;
+4. commits (read-only) and returns plain data to the handler.
+
+**Bounds.** Every statement is limited by `statement_timeout` (default 5 s) and every unit by
+`TASK_UNIT_OF_WORK_MAX_SECONDS` (default 10 s, enforced with `asyncio.wait_for` plus
+`idle_in_transaction_session_timeout` ≤ that value), both set per connection on the worker engine
+(D16), never on the shared `larkova_app` role. A unit exceeding its bound is cancelled and rolled
+back, and the attempt fails as `unit_of_work_timeout` (permanent, §7a).
+
+**Connections.** Within one attempt, at most two connections are in use at once: (a) the current
+unit of work **or** a claim, step or final transaction (these never overlap within an attempt), and
+(b) the lease-renewal connection. Lease renewal runs every `lease/3` on its **own connection and
+transaction**. Pool size: worker threads × 2.
+
+### 6a. Authorization freshness during execution
+
+| Change to the creator's authority | Detected by | Effect |
+| --- | --- | --- |
+| Loses client **visibility** (grant removed, user disabled, membership suspended or removed, owner demoted without a grant) | RLS on **every statement**; the next lease renewal; the next unit's step 2 | No client data is returned to any statement whose snapshot follows the revocation's commit. Renewal finds the task invisible, so the handler is cancelled and nothing is written by the worker (it cannot see the row). The lease expires, recovery requeues the task with a new generation, and the next scheduler pass fails it `authorization_revoked` (ADR-006 Amendment 3). |
+| Keeps visibility but loses a **required permission** (role change) | The next unit's step 2 and **every lease renewal** (renewal re-resolves effective permissions, not only RLS) | The handler is cancelled; the worker makes the guarded `running → failed` (`authorization_revoked`, attempt `denied`), with the audit entry of ADR-005 Amendment 2. |
+
+**Maximum staleness, stated exactly.**
+
+- **Visibility changes (RLS):** take effect for every statement whose snapshot is taken after the
+  revocation commits. No such statement returns client data. This does not depend on timing.
+- **Permission-only changes:** detected at the **earlier** of the next unit-of-work start (step 2)
+  and the next lease renewal. Renewals are scheduled every 20 s, so the **nominal bound is 20 s**.
+  Under load a renewal can run late, but the **hard bound is the lease duration (60 s)**: if no
+  renewal succeeds within the lease, the lease expires, the attempt is `lost`, and nothing it
+  produced can be committed.
+- **In-flight read:** a unit already past step 2 when the change commits may finish its bounded
+  read (≤ 10 s), but that data can never be committed as a task result once the attempt is denied
+  or its lease is lost (§4, §5).
+
+**Lease lost while a unit is running.**
+
+1. The renewal transaction finds the lease invalid and cancels the handler's `asyncio` task.
+2. Cancellation propagates into the in-progress unit: its awaiting query is cancelled, the
+   transaction is rolled back (it is read-only, so nothing can be committed), and the connection
+   returns to the pool.
+3. No further unit starts; the final transaction's guard (§5) rejects any result, step, event or
+   usage entry from the attempt.
+4. If query cancellation is slow, `statement_timeout` (5 s) and the unit bound (10 s) still end the
+   statement; correctness does not depend on how fast cancellation is.
+
+Stage 4 verifies with real PostgreSQL that cancelling a coroutine awaiting an asyncpg query stops
+the query (no further statements from that attempt in `pg_stat_activity` or the statement log).
 - **READ COMMITTED is required (D30):** set explicitly by the worker engine, asserted at startup and
   in the guarded-write helper. The analysis above is valid only under READ COMMITTED; under
   REPEATABLE READ guarded writes would fail with serialization errors rather than commit wrongly, but
@@ -140,8 +209,10 @@ inserts, then commit; it creates the lease, so no lease check precedes it.
 
 ### 7. Timeouts, retries, generations, recovery
 
-- Timeouts (D15): cooperative timeout default 60 s, maximum 900 s; Dramatiq hard limit 1,200 s;
-  lease 60 s, renewed every 20 s; startup refuses unless lease ≥ 3 × renewal interval.
+- Timeouts (D15): cooperative timeout default 60 s, maximum 900 s; Dramatiq `TimeLimit` 1,200 s
+  (a backstop not relied on until ADR-008 condition C1 proves it); lease 60 s, renewed every 20 s;
+  startup refuses unless lease ≥ 3 × renewal interval. Correctness rests on lease fencing and
+  `statement_timeout`, not on `TimeLimit`.
 - Retries (D3): exponential backoff with jitter, 5 s base, 5 min cap, written to `scheduled_for`.
   The same formula exists in Python and in the scheduler's SQL; both are tested against one table.
 - Dispatch generations (D19): created at 1; every new dispatch (scheduler re-send, retry, lease
@@ -153,6 +224,48 @@ inserts, then commit; it creates the lease, so no lease check precedes it.
   leases through two `dispatch` functions; each pass is all-or-nothing (D26). Details and privileges:
   ADR-006 Amendment 3.
 - Limits: per-client cap on active tasks (429); per-user creation rate limit.
+
+### 7a. Idempotency and outcome semantics
+
+**Idempotency key** (`POST /clients/{client_id}/tasks`):
+
+- Header `Idempotency-Key`, optional; 1–128 characters from `[A-Za-z0-9._:-]`; otherwise 422.
+- **Scope:** unique per **(client, creator, key)**: partial unique index `UNIQUE (client_id,
+  created_by_user_id, idempotency_key) WHERE idempotency_key IS NOT NULL`. The same key from a
+  different user, or in a different client, is independent.
+- **Lifetime:** as long as the task row exists (no expiry in M2a).
+- **Request fingerprint:** SHA-256 (hex) of the canonical JSON of `{type, type_version, title,
+  payload}`, where `payload` is the **validated** Pydantic model dumped with `mode="json"`, and
+  canonical JSON means UTF-8, keys sorted, separators `,` and `:`, no insignificant whitespace.
+  Semantically equal inputs therefore produce the same fingerprint.
+- **Replay:** same key, same fingerprint → **200** with the existing task, whatever its status
+  (including `failed` or `cancelled`; a client wanting a new run uses a new key). Same key,
+  different fingerprint → **409** `idempotency_key_conflict`; nothing is created or changed.
+- **Concurrent identical requests:** the unique index decides; the loser catches the unique
+  violation, re-reads the winner's row in a new transaction, and returns 200 (same fingerprint) or
+  409 (different).
+- Without a key, every request creates a new task.
+
+**Error classes and outcomes.** `attempt_count` is incremented at claim, so **every** claimed
+attempt counts toward `max_attempts`, whatever its outcome.
+
+| Event during an attempt | Attempt status | Task transition | Retried? | Task `error_code` when final |
+| --- | --- | --- | --- | --- |
+| Handler returns valid output | `succeeded` | `running → succeeded` | — | — |
+| `RetryableTaskError`, or an unexpected exception (recorded as `internal_error`, sanitized) | `failed` | `running → queued` with backoff if `attempt_count < max_attempts`, else `running → failed` | yes, until exhausted | the last attempt's code; event data `reason = attempts_exhausted` |
+| Cooperative timeout | `timed_out` | as the row above (retryable unless the type sets `retry_on_timeout = false`) | yes, until exhausted | `timeout` |
+| `PermanentTaskError`; output fails its schema; input fails its schema at execution; `handler_write_forbidden`; `unit_of_work_timeout` | `failed` | `running → failed` | no | the error's code |
+| Worker lost (lease expired; recovered by the scheduler) | `lost` (no duration) | `running → queued` with backoff if attempts remain, else `running → failed` | yes, until exhausted | `worker_lost` |
+| Cancellation requested while running | `cancelled` | `running → cancelled` | no | — |
+| Cancellation while queued (API) | no attempt | `queued → cancelled` | no | — |
+| Authorization lost, task still visible (§6a; D23) | `denied` | `running → failed` | **never** | `authorization_revoked` |
+| Authorization lost, task invisible (§6a) | `lost` (via recovery) | recovery requeues; the scheduler then makes `queued → failed` | **never** (the scheduler fails it before any new claim) | `authorization_revoked` |
+| Stale or mismatched message | no attempt | none | — | — |
+
+Error codes are a closed set defined in code (`internal_error`, `timeout`, `worker_lost`,
+`authorization_revoked`, `handler_write_forbidden`, `unit_of_work_timeout`, `invalid_input`,
+`invalid_output`, plus each type's declared permanent codes); error messages are sanitized and at
+most 500 characters.
 
 ### 8. Handler write boundary (D20, D21)
 
@@ -205,6 +318,25 @@ empty in M2a), `cost_micros`/`currency` (empty in M2a; both or neither), `source
   planning, one run without this rule produced false results and was discarded.)
 - Timing tests use barriers and condition-based waits on the database clock, never fixed sleeps for
   ordering.
+- **Lease lost during a unit of work:** a unit is held at a barrier mid-read; the lease is expired
+  and recovered by the scheduler; the barrier is released. Verify that the in-progress unit is
+  cancelled and rolled back (no statement from that attempt runs after the renewal failure, per
+  `pg_stat_activity` and the statement log), that no further unit starts, and that no result,
+  step, event or usage entry from that attempt is committed after the loss.
+- **Authorization freshness:** for each change in §6a (grant removed, user disabled, membership
+  suspended, role downgraded) made while a handler is between units and while a unit is in
+  progress: the stated detection point and effect occur, within the stated bound.
+- **Current-authority equivalence:** for every combination of user status (active/disabled) ×
+  membership status (active/suspended/absent) × membership role (owner/admin/member) × grant
+  (present/absent), `app.client_access_allowed()` (with the context set), `dispatch.
+  creator_has_client_access()` and the worker's resolver return the same answer; disabled users and
+  suspended memberships are refused **at the database level** (RLS returns no rows) even when a grant
+  row still exists.
+- **Idempotency:** replay with the same key (200, same task, every status); conflicting body (409,
+  nothing changed); same key by another user or in another client (independent); concurrent
+  identical requests (one task); fingerprint stability under key reordering and equivalent JSON.
+- **Outcome table (§7a):** one test per row, including attempts exhausted after mixed outcomes
+  (`failed`, `timed_out`, `lost`).
 
 ## Alternatives considered
 

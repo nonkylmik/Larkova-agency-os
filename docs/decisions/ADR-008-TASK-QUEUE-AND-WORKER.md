@@ -1,8 +1,10 @@
 # ADR-008: Task queue and background worker (Dramatiq on Redis)
 
-- **Status:** Proposed (M2a Stage 0, awaiting owner review). **Acceptance is conditional on the
-  owner's separate licensing decision D2** (Dramatiq is LGPLv3+); accepting the architecture does
-  not accept the licence.
+- **Status:** **Conditionally accepted** (owner, 2026-11-11): the Dramatiq/Redis architecture is
+  accepted, **conditional on the separate licensing decision D2** (Dramatiq is LGPLv3+, still open)
+  **and on Stage 1 evidence C1–C5** below. This acceptance does not approve the dependency or its
+  installation, and does not authorize Stage 1. Decision numbers:
+  [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
 - **Date:** 2026-11-11
 - **Deciders:** Project owner; Principal Software Architect (AI-assisted)
 - **Supersedes:** — (resolves the open "queue library" decision in ADR-001 and SYSTEM_ARCHITECTURE §5)
@@ -55,13 +57,13 @@ no dependency is added.
 
 | Aspect | Decision |
 | --- | --- |
-| Broker | `RedisBroker`, namespace `larkova`, on a **separate Redis logical database** from the M1 rate limiter (`TASK_BROKER_URL`, a `SecretStr`) |
-| Redis credentials (D13) | Redis ACL users: `ratelimit` (keys `rl:*`) and `broker` (keys `larkova:*` plus the scripting commands Dramatiq needs, verified in Stage 1); the default user disabled. API: `ratelimit` and `broker` (to enqueue). Worker: `broker`. Scheduler: `broker` only. The M1 `REDIS_URL` gains credentials. |
+| Broker | `RedisBroker`, namespace `larkova`, on a **separate Redis logical database** from the M1 rate limiter (`TASK_BROKER_URL`, a `SecretStr`). The logical database and namespace are **organization only, not a security boundary**: any client authenticated to Redis can `SELECT` another logical database. |
+| Redis credentials (D13) — **the security boundary** | Redis ACL users: `ratelimit` (keys `rl:*`) and `broker` (keys `larkova:*` plus the scripting commands Dramatiq needs, verified in Stage 1); each user receives only the command categories it needs; the default user disabled. API: `ratelimit` and `broker` (to enqueue). Worker: `broker`. Scheduler: `broker` only. The M1 `REDIS_URL` gains credentials. Isolation is proven by C2. |
 | Message encoding | JSON only (never pickle); a test asserts the encoder |
 | Message contents | `{task_id, organization_id, client_id, created_by_user_id, dispatch_generation}`, identifiers only, never payloads; the message grants no authority (ADR-009) |
 | Actors | One `async def` actor, `execute_task`, through the `AsyncIO` middleware. The SQLAlchemy engine is created **inside** the worker's event loop, never imported from the API process. |
 | Retries | Dramatiq `max_retries = 0`. **Retries are owned by the database** (D3, ADR-009). |
-| Timeouts (D15) | Primary: cooperative `asyncio.wait_for` per task type (default 60 s, maximum **900 s**). Dramatiq `TimeLimit` is a hard backstop at **1,200 s** (900 s + 300 s margin). Settings validation refuses to start unless the hard limit ≥ maximum task timeout + 300 s. Behaviour of `TimeLimit` with async actors is verified in Stage 1. |
+| Timeouts (D15) | Primary: cooperative `asyncio.wait_for` per task type (default 60 s, maximum **900 s**). Dramatiq `TimeLimit` is configured at **1,200 s** (900 s + 300 s margin); settings validation refuses to start unless it is ≥ maximum task timeout + 300 s. **`TimeLimit` is not relied on as a reliable hard stop until C1 proves it**: it interrupts actor threads with an asynchronous exception and cannot interrupt system calls, while with the `AsyncIO` middleware the coroutine runs on the event-loop thread. **Correctness never depends on it:** a run that outlives its lease cannot commit anything (ADR-009 §3–§5), and every database statement is bounded by `statement_timeout`. Handlers must be non-blocking `async` code; blocking calls in a handler are a defect. |
 | Queues | One queue (`tasks`) in M2a |
 | Transaction isolation (D30) | The worker's SQLAlchemy engine sets `isolation_level="READ COMMITTED"` explicitly; startup asserts `SHOW transaction_isolation` = `read committed` and refuses to start otherwise (ADR-009) |
 | Database role | `larkova_app`; the M1 database-security self-check runs at worker start, and staging/production refuse to start on failure |
@@ -80,6 +82,16 @@ in-flight work; anything unfinished is recovered through its database lease (ADR
 Docker Compose remains the canonical runtime (ADR-002). On the Windows host, tests use
 `StubBroker` and an in-process `Worker` against a real `RedisBroker`; Dramatiq's process-spawning
 CLI is not used on the host. Stage 1 verifies this approach first.
+
+### Stage 1 acceptance conditions (all must pass before this ADR can be accepted)
+
+| ID | Condition | Evidence required |
+| --- | --- | --- |
+| C1 | **Timeout behaviour with async actors.** A coroutine exceeding its cooperative timeout is cancelled; it then issues **no further database statements** (verified from `pg_stat_activity` and the statement log), its connections return to the pool rolled back, and its attempt cannot commit. Separately: whether `TimeLimit` stops a coroutine stuck past 1,200 s (test with small configured values). If it does not, the ADR is corrected to call `TimeLimit` best effort only, and the guarantee rests solely on lease fencing and `statement_timeout`. | Real Redis + PostgreSQL test |
+| C2 | **Redis ACL isolation.** `ratelimit` cannot read or write `larkova:*`; `broker` cannot read or write `rl:*`; neither can run commands outside its categories (for example `FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `ACL`, `SHUTDOWN`, `DEBUG`); the default user cannot authenticate; Dramatiq works with exactly the granted `broker` permissions. Each check asserts the specific `NOPERM`/`WRONGPASS` error. | Real Redis test |
+| C3 | **Shutdown.** SIGTERM stops consumption; in-flight work completes within the stop timeout or is abandoned; abandoned attempts commit nothing and are recovered through their PostgreSQL leases (`lost`, then retried or failed per ADR-009 §7a). | Docker test: stop the worker container mid-task |
+| C4 | **Dependency resolution.** `uv lock` pins `dramatiq` exactly (pyproject range `>=2.2.1,<2.3`); the resolved diff of `uv.lock` adds `dramatiq` and nothing else; the existing `redis` pin is unchanged; `pip-audit` passes. | Lockfile diff and audit output in the Stage 1 report |
+| C5 | **Host test approach.** `StubBroker` and an in-process `Worker` against real Redis run on the Windows host, and the same tests run in the Linux container. | Test runs on both |
 
 ## Alternatives considered
 
@@ -106,8 +118,9 @@ CLI is not used on the host. Stage 1 verifies this approach first.
   (ADR-006 Amendment 3).
 
 **Risks.** Async actors run on an event-loop thread inside Dramatiq (asyncpg engines must be
-bound to that loop): covered by Stage 1 tests. Windows host behaviour: the Linux container is
-canonical. Licence: gated by D2.
+bound to that loop): covered by Stage 1 tests. `TimeLimit` may not stop a stuck coroutine (C1);
+correctness does not depend on it. Windows host behaviour: the Linux container is canonical
+(C5). Licence: gated by D2.
 
 ## Follow-up decisions
 

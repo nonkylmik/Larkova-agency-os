@@ -168,21 +168,48 @@ Changing assignments still requires `client_access:manage`.
 **Tests:** role matrix with explicit 403/404 cases for every role; audit of both denial kinds;
 listing visible to owner, admin and client manager; editors, viewers and members refused.
 
-## Amendment 2 (proposed, M2a Stage 0, awaiting owner review): task permissions and audit
+## Amendment 2 (accepted by the owner, 2026-11-11; implementation not yet authorized): task permissions and audit
 
 Context: ADR-009 introduces client-scoped tasks executed by a background worker on the creator's
 authority. This amendment adds the permissions, their role mapping, endpoint authorization and the
-audit actions. It changes nothing else in this ADR or in Amendment 1.
+audit actions. It changes nothing else in this ADR or in Amendment 1. Decision numbers:
+[M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
 
 **New client-scope permissions** (code constants in `app/modules/auth/permissions.py`):
-`task:read`, `task:create`, `task:cancel`, `usage:read`.
+`task:read`, `task:read_all`, `task:create`, `task:cancel`, `task:cancel_all`, `usage:read`.
+The `_all` variants lift the own-tasks restriction; without them, the permission applies only to
+tasks the user created (`created_by_user_id = acting user`).
 
-| Role | Task permissions |
+| Role | Task permissions | Scope |
+| --- | --- | --- |
+| `client_manager` (and owners, through the owner rule) | `task:read`, `task:read_all`, `task:create`, `task:cancel`, `task:cancel_all`, `usage:read` | every task of the client |
+| `client_editor` | `task:read`, `task:create`, `task:cancel` | **own tasks only**, for every read and for cancel |
+| `client_viewer` | **none** (D38-A) | — |
+| Owners/admins with directory visibility only | none (consistent with ADR-006 Amendment 1) | — |
+
+**Own-tasks restriction, per endpoint** (applies to any holder of `task:read` / `task:cancel`
+without the matching `_all` permission):
+
+| Endpoint | Behaviour for own-tasks holders |
 | --- | --- |
-| `client_manager` (and owners, through the owner rule) | `task:read`, `task:create`, `task:cancel` (any task of the client), `usage:read` |
-| `client_editor` | `task:read`, `task:create`, `task:cancel` (**own tasks only**; another user's task → 403) |
-| `client_viewer` | `task:read` |
-| Owners/admins with directory visibility only | none (consistent with ADR-006 Amendment 1) |
+| `GET /clients/{client_id}/tasks` | the query is filtered to `created_by_user_id = acting user`; other users' tasks are never returned, counted or paginated over |
+| `GET …/tasks/{task_id}`, `…/{task_id}/events`, `…/{task_id}/executions` | another user's task → **403** (the client is accessible; the operation is not, per Amendment 1) |
+| `POST …/tasks/{task_id}/cancel` | another user's task → **403** |
+
+The restriction is enforced in the application (route gate and repository filter). RLS continues
+to enforce client isolation independently (ADR-006); as in M1, distinctions between client roles
+are application-level.
+
+**Viewers (D38-A, owner decision).** `client_viewer` has **no task permissions** in M2a. A viewer
+cannot create tasks, so "own tasks only" would give no access, and client-wide read would let a
+viewer see more than an editor. D38-A keeps the hierarchy consistent: viewer ⊆ editor ⊆ manager.
+Any future viewer access to tasks is a separate, reviewed permission decision.
+
+**Current authority (same definition as the database).** A user's authority over a client is
+evaluated exactly as in ADR-009 §1: user `active`, organization membership `active`, and an owner
+membership or a grant on the client. The API path already enforces it (a disabled user's session is
+revoked; only an active membership is loaded), the RLS helpers enforce it (ADR-006 §4, as
+clarified in Amendment 3 A3.0), and the worker and scheduler use the same rule.
 
 **Endpoints** (under `/api/v1`; all authenticated; Pydantic schemas; CSRF protection on
 POST/PUT/PATCH/DELETE; client routes go through `client_context`, so 404 = no authorization to
@@ -190,11 +217,18 @@ access the client and 403 = operation not permitted, per Amendment 1):
 
 | Endpoint | Permission |
 | --- | --- |
-| `GET /task-types` | active member (lists the enabled types and their input schema) |
+| `GET /task-types` | any active member of the organization, **viewers included** (see the catalogue exception below) |
 | `POST /clients/{client_id}/tasks` | `task:create` **plus** the type's required permissions (`Idempotency-Key`; 202 / 200 replay / 409 key conflict / 422 / 429) |
-| `GET /clients/{client_id}/tasks`, `…/{task_id}`, `…/{task_id}/events`, `…/{task_id}/executions` | `task:read` |
-| `POST /clients/{client_id}/tasks/{task_id}/cancel` | `task:cancel` (editors: own tasks only); 200 / 202 / 409 |
+| `GET /clients/{client_id}/tasks`, `…/{task_id}`, `…/{task_id}/events`, `…/{task_id}/executions` | `task:read` (own tasks) or `task:read_all` (all tasks) |
+| `POST /clients/{client_id}/tasks/{task_id}/cancel` | `task:cancel` (own tasks) or `task:cancel_all` (all tasks); 200 / 202 / 409 |
 | `GET /clients/{client_id}/usage` | `usage:read` |
+
+**Catalogue exception (`GET /task-types`).** This endpoint is not client-scoped and returns no
+client task data: only the code-defined catalogue of task types enabled in this environment (type
+key, version, display name, input JSON Schema, and the permissions each type requires). It needs no
+task permission, so it is available to every active organization member, viewers included, under
+the existing authenticated-route rules. The D38-A restriction applies to the client task endpoints
+(`/clients/{client_id}/tasks…` and `/clients/{client_id}/usage`), which return task or usage data.
 
 **Authorization at execution time** (ADR-003 principle B, rule 3). When the worker runs a task:
 effective permissions = the task type's allowed permissions ∩ the creator's **current** client
@@ -223,8 +257,23 @@ Every client-scoped request is still audited as `client.access` by `client_conte
 executions are recorded in `task_events`, not in the audit log, to keep audit volume proportionate.
 Worker- and scheduler-side entries put the task's correlation ID in `request_id`.
 
-**Tests:** the full role × endpoint matrix with explicit 403 and 404 cases; editors cancelling
-another user's task → 403; directory-only admins → 403 on task data; another organization → 404;
-execution-time revocation for each of: grant removed, role downgraded, user disabled, membership
-suspended (denied, failed, audited, handler never runs); audit rows carry the correct actor, outcome
-and correlation ID and no payload values.
+**Audit transaction boundaries** (following this ADR's M1 rules: mutations are audited in the same
+transaction as the change; denials in their own transaction, so they survive a rollback):
+
+| Action | Written in | Consequence if the related state change rolls back |
+| --- | --- | --- |
+| `task.create` | the same transaction as the task insert and its `created` event | no task, no audit row (nothing happened) |
+| `task.cancel` | the same transaction as the cancellation (or cancellation request) | no change, no audit row |
+| `task.execution_denied` | **its own, independent transaction**, committed **before** the worker attempts the state change (attempt `denied`, `running → failed`) | the audit row **stands**: it records the denial decision. If the state change then fails (for example the lease was lost), recovery and the scheduler complete the failure later. When the task is no longer visible to the worker, the worker still writes this entry (outcome `denied`, metadata `reason = creator_access_lost`), because the audit insert needs no client visibility. |
+| `task.orphan_failed`, `task.lease_expired` | the same transaction as the scheduler's mutation, inside the `dispatch` function | an aborted pass (D26) rolls back both; no mutation happened, so no record is lost |
+
+**Tests:** the full role × endpoint matrix with explicit 403 and 404 cases; editors listing tasks
+see only their own (other users' tasks never returned or counted); editors reading another user's
+task, its events or its executions → 403; editors cancelling another user's task → 403; managers
+and owners see and cancel all; viewers → 403 on every client task and usage endpoint and see no
+tasks (D38-A), while `GET /task-types` returns the catalogue to them and contains no task data;
+directory-only admins → 403 on task data; another
+organization → 404; execution-time revocation for each of: grant removed, role downgraded, user
+disabled, membership suspended (denied, failed, audited, handler never runs); a forced rollback of
+the denial state change leaves the `task.execution_denied` row in place; audit rows carry the
+correct actor, outcome and correlation ID and no payload values.
