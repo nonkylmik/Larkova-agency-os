@@ -181,7 +181,7 @@ _APPROVED_ACL = [
     " +acl|whoami +ping +mget +incrby +expire +del +multi +exec",
     "user broker on #@BROKER_PASSWORD_SHA256@ resetkeys ~larkova-tasks ~larkova-tasks:*"
     " resetchannels -@all +acl|whoami +select +evalsha +script|load +zadd +hset +hget +hmget"
-    " +hexists +hdel +hlen +rpush +lpop +sadd +srem +scard +del",
+    " +hexists +hdel +rpush +lpop +sadd +srem +del",
 ]
 
 

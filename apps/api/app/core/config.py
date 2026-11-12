@@ -34,6 +34,13 @@ class MissingCredentialError(RuntimeError):
     """A component needed credentials that this process was not given."""
 
 
+def _resolve_repo_path(path: Path) -> Path:
+    """Relative secret-file paths are resolved against the repository root (where `.env` is)."""
+    if not path.is_absolute() and _REPO_ROOT is not None:
+        return _REPO_ROOT / path
+    return path
+
+
 class Settings(BaseSettings):
     """Application settings, loaded from environment variables (case-insensitive)."""
 
@@ -80,6 +87,18 @@ class Settings(BaseSettings):
     redis_username: str | None = Field(default=None, min_length=1)
     # Relative paths are resolved against the repository root (where `.env` lives).
     redis_ratelimit_password_file: Path | None = None
+
+    # --- Task broker (ADR-008: Dramatiq on Redis, user `broker`) -------------------
+    # Non-secret connection settings plus the path of the password file. The file is
+    # read only when a task broker is created (app.workers.broker); the API never does
+    # so and never receives this credential before Stage 3 (S1-D9).
+    task_broker_host: str = "127.0.0.1"
+    task_broker_port: int = Field(default=6379, ge=1, le=65535)
+    # Separate logical database from the rate limiter: organization only, not a
+    # security boundary (the ACL users are).
+    task_broker_db: int = Field(default=1, ge=0, le=15)
+    task_broker_username: str = Field(default="broker", min_length=1)
+    task_broker_password_file: Path | None = None
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -128,10 +147,22 @@ class Settings(BaseSettings):
         """
         if self.redis_username is None or self.redis_ratelimit_password_file is None:
             return None
-        path = self.redis_ratelimit_password_file
-        if not path.is_absolute() and _REPO_ROOT is not None:
-            path = _REPO_ROOT / path
-        return self.redis_username, read_secret_file(path, "REDIS_RATELIMIT_PASSWORD_FILE")
+        return self.redis_username, read_secret_file(
+            _resolve_repo_path(self.redis_ratelimit_password_file), "REDIS_RATELIMIT_PASSWORD_FILE"
+        )
+
+    def task_broker_credentials(self) -> tuple[str, SecretStr]:
+        """The task broker's Redis username and password, read from its secret file.
+
+        Called only by ``app.workers.broker.create_task_broker``; nothing in API start-up
+        calls it (S1-D9). Fails closed: ``MissingCredentialError`` when no file is
+        configured, ``SecretFileError`` when it is unusable (never its contents).
+        """
+        if self.task_broker_password_file is None:
+            raise MissingCredentialError("TASK_BROKER_PASSWORD_FILE is not configured")
+        return self.task_broker_username, read_secret_file(
+            _resolve_repo_path(self.task_broker_password_file), "TASK_BROKER_PASSWORD_FILE"
+        )
 
     @property
     def is_production(self) -> bool:

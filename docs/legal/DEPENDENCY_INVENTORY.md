@@ -56,11 +56,24 @@ dependencies are **not listed**, but they are **not exempt from licence review**
 | argon2-cffi | `>=25.1,<26` | 25.1.0 | MIT | no | no | pre-M2a (M1, ADR-004) | |
 | email-validator | `>=2.3,<3` | 2.3.0 | Unlicense | no | no | pre-M2a (M1, ADR-004) | |
 
-### Planned: Dramatiq (added in Stage 1, not installed yet)
+### Dramatiq (added in M2a Stage 1b)
+
+Separate from the table above because of its conditions. Added 2026-11-12 (Stage 1b, C4).
 
 | Package | Declared | Locked | Licence | Copyleft | Delivered to users | Decision | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| dramatiq | `[redis]==2.2.1` (planned) | to be recorded in Stage 1 | LGPL-3.0-or-later | **yes (weak)** | no (hosted SaaS only) | **D2**, approved 2026-11-11 with conditions 1–5 | ADR-008. Licence text: retained in the installed package's licence files; their location is recorded in Stage 1. Transitive review required by rule 2 (C4). |
+| dramatiq | `[redis]==2.2.1` | 2.2.1 | LGPL-3.0-or-later | **yes (weak)** | no (hosted SaaS only) | **D2**, approved 2026-11-11 with conditions 1–5 | ADR-008. `redis` extra only. Unmodified; never vendored. |
+
+- **Licence files (retained, D2 condition 2):** `COPYING` (GPLv3 text) and `COPYING.LESSER`
+  (LGPLv3 text) in `dramatiq-2.2.1.dist-info/licenses/`: in the API images at
+  `/opt/venv/lib/python3.13/site-packages/dramatiq-2.2.1.dist-info/licenses/` (verified in both the
+  `dev` and `production` build targets) and in local virtual environments under
+  `site-packages/dramatiq-2.2.1.dist-info/licenses/`. Nothing in the build removes `dist-info`.
+- **Transitive review (rule 2):** `dramatiq[redis]` 2.2.1 requires only `redis>=4.0,<9.0`, already a
+  direct dependency (8.1.0, MIT, unchanged). The `uv.lock` change adds exactly one package,
+  `dramatiq`; no new transitive runtime dependency and no other copyleft package.
+- **Integrity:** the installed files match the wheel's `RECORD` hashes; the wheel hash in `uv.lock` is
+  `sha256:4e2466d07d5a1c4910b49944e5b45704c123b82325384e1319f6d08d94559c46`.
 
 D2 conditions, binding for this entry (full text in ADR-008 "Licensing decision (D2)"): (1) never
 modified, forked, patched or vendored; (2) exact version pinned, and its licence text and copyright

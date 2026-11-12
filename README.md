@@ -152,6 +152,7 @@ API and web app read the repository-root `.env`. Every variable is documented in
 | `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` | Session lifetimes (30 min / 12 h) |
 | `REDIS_URL` | Redis connection (never contains credentials) |
 | `REDIS_USERNAME`, `REDIS_RATELIMIT_PASSWORD_FILE` | Redis ACL user of the rate limiter and the **path** to its password file (see `secrets/README.md`) |
+| `TASK_BROKER_HOST`, `_PORT`, `_DB`, `_USERNAME`, `_PASSWORD_FILE` | Task broker (Dramatiq, Redis user `broker`); the password file is read only when a broker is created, never by the API |
 | `READINESS_TIMEOUT_SECONDS` | Timeout for each dependency check |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` | Host port mappings for Compose |
 | `VITE_API_BASE_URL` | API base path used by the browser (exposed to the bundle; never put secrets in `VITE_*`) |
@@ -192,7 +193,7 @@ LARKOVA_INTEGRATION_TESTS=1 uv run pytest       # unit + integration (needs post
 uv run python -m app.openapi --check             # API contract up to date
 
 # Backend inside Docker (the secrets are mounted for this run only; `migrate` has none)
-docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -v ./secrets:/run/secrets:ro migrate pytest
+docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -e TASK_BROKER_HOST=redis -e TASK_BROKER_PASSWORD_FILE=/run/secrets/redis_broker_password -v ./secrets:/run/secrets:ro migrate pytest
 
 # Frontend (from apps/web)
 npm run generate:api      # regenerate src/generated/api.ts from docs/api/openapi.json

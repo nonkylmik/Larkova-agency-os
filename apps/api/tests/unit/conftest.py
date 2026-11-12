@@ -8,7 +8,17 @@ import os
 
 import pytest
 
-_PREFIXES = ("POSTGRES_", "REDIS_", "APP_", "SESSION_", "LOGIN_", "LOG_", "CORS_", "READINESS_")
+_PREFIXES = (
+    "POSTGRES_",
+    "REDIS_",
+    "TASK_",
+    "APP_",
+    "SESSION_",
+    "LOGIN_",
+    "LOG_",
+    "CORS_",
+    "READINESS_",
+)
 
 
 @pytest.fixture(autouse=True)

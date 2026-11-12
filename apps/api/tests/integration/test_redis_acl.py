@@ -5,16 +5,14 @@ Runs against the real Redis started by ``infrastructure/docker/redis/start-redis
 connection and first confirms its identity with ``ACL WHOAMI``, so a denial is never
 attributed to the wrong user.
 
-These tests cover the ACL users themselves and the real M1 rate limiter. The Dramatiq
-broker lifecycle under the ``broker`` user is proven when Dramatiq is added (C2, later
-Stage 1 commit); here ``broker`` is exercised with its granted commands directly.
+These tests cover the ACL users themselves and the real M1 rate limiter; ``broker`` is
+exercised here with its granted commands directly. The real Dramatiq lifecycle under
+``broker`` (C2) is in ``test_dramatiq_broker_acl.py``.
 """
 
 import asyncio
-import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -23,31 +21,9 @@ from redis.exceptions import AuthenticationError, NoPermissionError, ResponseErr
 
 from app.core.config import Settings
 from app.core.redis import create_redis_client
-from app.core.secrets import read_secret_file
 from app.modules.auth.rate_limit import AttemptLimiter
 
-# apps/api/tests/integration/<file> on the host; /app/tests/integration/<file> in a container.
-_PARENTS = Path(__file__).resolve().parents
-_REPO_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else None
 _BROKER_DB = 1  # ADR-008: the broker uses a separate logical database (organization only).
-
-
-def _broker_password_file() -> Path:
-    """Test-only lookup of the broker password file (the API never receives it, S1-D9)."""
-    configured = os.environ.get("LARKOVA_TEST_REDIS_BROKER_PASSWORD_FILE")
-    if configured:
-        candidates = [Path(configured)]
-    else:
-        candidates = [Path("/run/secrets/redis_broker_password")]
-        if _REPO_ROOT is not None:
-            candidates.append(_REPO_ROOT / "secrets" / "redis_broker_password")
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    pytest.fail(
-        "Redis broker password file not found; set LARKOVA_TEST_REDIS_BROKER_PASSWORD_FILE "
-        "(see secrets/README.md)"
-    )
 
 
 ConnectFn = Callable[..., Redis]
@@ -82,8 +58,13 @@ def ratelimit_password(live_settings: Settings) -> str:
 
 
 @pytest.fixture
-def broker_password() -> str:
-    return read_secret_file(_broker_password_file(), "broker password").get_secret_value()
+def broker_password(live_settings: Settings) -> str:
+    """Read through TASK_BROKER_PASSWORD_FILE, exactly as the task broker does."""
+    if live_settings.task_broker_password_file is None:
+        pytest.fail("integration tests need TASK_BROKER_PASSWORD_FILE (see secrets/README.md)")
+    username, password = live_settings.task_broker_credentials()
+    assert username == "broker"
+    return password.get_secret_value()
 
 
 @asynccontextmanager
@@ -293,16 +274,14 @@ async def test_broker_granted_commands_work_in_its_namespace(
             assert await client.hmget(msgs, ["m1"]) == ["data"]
             assert await client.hget(msgs, "m1") == "data"
             assert await client.hexists(msgs, "m1") is True
-            assert await client.hlen(msgs) == 1
-            assert await client.scard(acks) == 1
             assert await client.srem(acks, "m1") == 1
             assert await client.hdel(msgs, "m1") == 1
             # Scripts: KEYS[1] is the bare namespace, as Dramatiq passes it.
             script = client.register_script(
                 "redis.call('hset', KEYS[1] .. ':acltest.msgs', 'm2', 'x') "
-                "return redis.call('hlen', KEYS[1] .. ':acltest.msgs')"
+                "return redis.call('hget', KEYS[1] .. ':acltest.msgs', 'm2')"
             )
-            assert await script(keys=["larkova-tasks"]) == 1
+            assert await script(keys=["larkova-tasks"]) == "x"
         finally:
             await client.delete(q, msgs, acks, beats)
 
@@ -346,6 +325,9 @@ async def test_broker_scripts_cannot_reach_other_keys(
         ("ZRANGEBYSCORE", "larkova-tasks:__heartbeats__", "0", "1"),
         ("ZREM", "larkova-tasks:__heartbeats__", "w"),
         ("SMEMBERS", "larkova-tasks:x"),
+        # Used only by Dramatiq's test helper join() (qsize); removed after C2 (Stage 1b).
+        ("HLEN", "larkova-tasks:x"),
+        ("SCARD", "larkova-tasks:x"),
         ("SCRIPT", "FLUSH"),
         ("MULTI",),
     ],

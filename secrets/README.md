@@ -43,10 +43,13 @@ Check without revealing anything: each file should be 64 bytes, and
   file `0600`, owner `redis`). The default user is disabled.
 - **API**: reads `REDIS_RATELIMIT_PASSWORD_FILE` through `app.core.secrets.read_secret_file`,
   which fails closed and never includes file contents in its errors.
-- **Host-side tests** (running `pytest` outside Docker): set `REDIS_USERNAME=ratelimit` and
-  `REDIS_RATELIMIT_PASSWORD_FILE=secrets/redis_ratelimit_password` in `.env` (relative paths are
-  resolved against the repository root). The Redis ACL tests also read
-  `secrets/redis_broker_password`.
+- **Task broker** (`app.workers.broker.create_task_broker`): reads `TASK_BROKER_PASSWORD_FILE`
+  only when a broker is created. The API never does, and its container does not mount this
+  secret (S1-D9).
+- **Host-side tests** (running `pytest` outside Docker): set `REDIS_USERNAME=ratelimit`,
+  `REDIS_RATELIMIT_PASSWORD_FILE=secrets/redis_ratelimit_password` and
+  `TASK_BROKER_PASSWORD_FILE=secrets/redis_broker_password` in `.env` (relative paths are
+  resolved against the repository root).
 
 Rotating a password: replace the file, then `docker compose up -d --force-recreate redis api`.
 

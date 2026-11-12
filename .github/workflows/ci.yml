@@ -74,7 +74,7 @@ jobs:
           {
             echo "REDIS_USERNAME=ratelimit"
             echo "REDIS_RATELIMIT_PASSWORD_FILE=$secrets_dir/redis_ratelimit_password"
-            echo "LARKOVA_TEST_REDIS_BROKER_PASSWORD_FILE=$secrets_dir/redis_broker_password"
+            echo "TASK_BROKER_PASSWORD_FILE=$secrets_dir/redis_broker_password"
           } >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:

@@ -1,4 +1,5 @@
-"""Background worker entrypoint and job handlers (separate process, same codebase).
+"""Background worker (separate process, same codebase): Dramatiq on Redis (ADR-008).
 
-Status: not implemented. Planned for M2a; queue library to be chosen by ADR.
+Status: Stage 1b provides only the broker factory (``app.workers.broker``). No worker
+process, entrypoint, production actors or task execution exist yet.
 """
