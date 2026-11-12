@@ -74,6 +74,17 @@ CLI command and (from M2a) job runs under.
   each layer alone (RLS with the application gate bypassed; application with a test-only
   BYPASSRLS role), every client-scoped route, pooled connections, 50 concurrent jobs, failed jobs,
   catalog coverage.
+- **Worker database identity (M2a 1c).** The worker runtime (`app/workers/database.py`,
+  `app/workers/runtime.py`) connects as `larkova_app`, like the API, and gains nothing extra:
+  a live test compares the worker's and the API's role, attributes, recursive memberships,
+  `SET ROLE` targets and privileges on every object in `public` and `app`, and requires them
+  to be identical. Per connection only (D16): `statement_timeout` 5 s,
+  `idle_in_transaction_session_timeout` 10 s, `application_name` `larkova-worker`; the role's
+  own configuration stays empty. READ COMMITTED is set and asserted (D30). The worker refuses
+  to start, in every environment, on a different role, isolation level or timeout; the M1
+  security self-check refuses in staging/production and warns in development/test. Boot is
+  bounded at 15 s and fails closed. Evidence: `tests/integration/test_worker_runtime.py`,
+  `tests/unit/test_worker_runtime.py`.
 - Access assignments (`client_access_grants`) are visible only to the assignee, owners/admins and
   client managers of that client, enforced by RLS through a non-login `SECURITY DEFINER` helper
   role (ADR-006 Amendment 2).

@@ -7,20 +7,21 @@
 - uses the namespace ``larkova-tasks`` (S1-D1), the only one the ACL allows;
 - disables Dramatiq's probabilistic maintenance (``maintenance_chance=0``, S1-D13), whose
   dead-worker scan uses ``KEYS``; recovery belongs to PostgreSQL (ADR-009);
-- declares its middleware explicitly: only ``Retries(max_retries=0)``, because retries are
-  owned by the database (D3). AsyncIO, TimeLimit and shutdown handling are added with the
-  Stage 1 commits that prove them (C1, C3);
+- declares its middleware explicitly (``task_broker_middleware``): ``Retries(max_retries=0)``,
+  because retries are owned by the database (D3), and ``AsyncIO``, which runs async actors
+  on one event-loop thread per worker process (Stage 1c). TimeLimit and shutdown handling
+  are added with the Stage 1 commits that prove them (C1, C3);
 - refuses any message encoder other than JSON (never pickle);
 - never calls ``dramatiq.get_broker`` or ``dramatiq.set_broker``: Dramatiq's implicit global
   broker would be an unauthenticated connection with defaults.
 
-Status: Stage 1b. No production actors, worker process or task execution exist yet.
+Status: Stage 1c. No production actors, worker process or task execution exist yet.
 """
 
 import dramatiq
 from dramatiq.brokers.redis import RedisBroker
 from dramatiq.encoder import JSONEncoder
-from dramatiq.middleware import Retries
+from dramatiq.middleware import AsyncIO, Middleware, Retries
 from redis import Redis
 
 from app.core.config import Settings
@@ -32,6 +33,16 @@ _SOCKET_TIMEOUT_SECONDS = 5.0
 
 class UnsafeEncoderError(RuntimeError):
     """Dramatiq's global message encoder is not the JSON encoder."""
+
+
+def task_broker_middleware() -> list[Middleware]:
+    """The middleware stack of every Larkova broker, in order. Fresh instances per call.
+
+    Tests build a ``StubBroker`` from the same list, so both brokers behave alike (C5).
+    The worker's database middleware is inserted after ``AsyncIO`` by
+    ``app.workers.runtime.install_worker_database``.
+    """
+    return [Retries(max_retries=0), AsyncIO()]
 
 
 def create_task_broker(settings: Settings) -> RedisBroker:
@@ -55,5 +66,5 @@ def create_task_broker(settings: Settings) -> RedisBroker:
         client=client,
         namespace=TASK_BROKER_NAMESPACE,
         maintenance_chance=0,
-        middleware=[Retries(max_retries=0)],
+        middleware=task_broker_middleware(),
     )

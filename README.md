@@ -153,6 +153,7 @@ API and web app read the repository-root `.env`. Every variable is documented in
 | `REDIS_URL` | Redis connection (never contains credentials) |
 | `REDIS_USERNAME`, `REDIS_RATELIMIT_PASSWORD_FILE` | Redis ACL user of the rate limiter and the **path** to its password file (see `secrets/README.md`) |
 | `TASK_BROKER_HOST`, `_PORT`, `_DB`, `_USERNAME`, `_PASSWORD_FILE` | Task broker (Dramatiq, Redis user `broker`); the password file is read only when a broker is created, never by the API |
+| `WORKER_THREADS`, `WORKER_STATEMENT_TIMEOUT_MS`, `WORKER_IDLE_IN_TRANSACTION_TIMEOUT_MS` | Worker runtime (no worker service yet): concurrent actors (pool = threads × 2) and the per-connection database limits applied to every worker connection, never to the shared role |
 | `READINESS_TIMEOUT_SECONDS` | Timeout for each dependency check |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` | Host port mappings for Compose |
 | `VITE_API_BASE_URL` | API base path used by the browser (exposed to the bundle; never put secrets in `VITE_*`) |

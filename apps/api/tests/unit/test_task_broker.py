@@ -8,7 +8,7 @@ import dramatiq
 import dramatiq.broker
 import pytest
 from dramatiq.encoder import JSONEncoder, PickleEncoder
-from dramatiq.middleware import Retries
+from dramatiq.middleware import AsyncIO, Retries
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
@@ -126,8 +126,9 @@ def test_factory_configuration(password_file: Path) -> None:
 
     assert broker.namespace == TASK_BROKER_NAMESPACE == "larkova-tasks"
     assert broker.maintenance_chance == 0  # S1-D13: no KEYS-based maintenance
-    # Explicit middleware: only Retries, with Dramatiq retries disabled (D3).
-    assert [type(m) for m in broker.middleware] == [Retries]
+    # Explicit middleware: Retries with Dramatiq retries disabled (D3), then AsyncIO for
+    # async actors (Stage 1c). Nothing else.
+    assert [type(m) for m in broker.middleware] == [Retries, AsyncIO]
     assert broker.middleware[0].max_retries == 0
     assert dramatiq.broker.global_broker is before  # never sets the global broker
 

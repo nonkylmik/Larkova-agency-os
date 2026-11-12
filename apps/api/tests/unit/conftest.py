@@ -12,6 +12,7 @@ _PREFIXES = (
     "POSTGRES_",
     "REDIS_",
     "TASK_",
+    "WORKER_",
     "APP_",
     "SESSION_",
     "LOGIN_",

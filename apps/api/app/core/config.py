@@ -100,6 +100,15 @@ class Settings(BaseSettings):
     task_broker_username: str = Field(default="broker", min_length=1)
     task_broker_password_file: Path | None = None
 
+    # --- Worker (ADR-008, ADR-009, D16, D30) ----------------------------------------
+    # Concurrent actors per worker process; the worker's database pool is twice this
+    # (ADR-009). Both timeouts are applied per connection on the worker engine, never on
+    # the shared `larkova_app` role (D16). The idle-in-transaction bound may not exceed
+    # the 10 s unit-of-work maximum (ADR-009); a statement runs inside one unit.
+    worker_threads: int = Field(default=2, ge=1, le=16)
+    worker_statement_timeout_ms: int = Field(default=5000, ge=100, le=10000)
+    worker_idle_in_transaction_timeout_ms: int = Field(default=10000, ge=100, le=10000)
+
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
     @field_validator("cors_allowed_origins", "app_allowed_origins", mode="before")

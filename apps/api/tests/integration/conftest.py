@@ -174,3 +174,47 @@ async def admin_db(live_settings: Settings) -> AsyncIterator[AsyncEngine]:
     engine = admin_engine(live_settings)
     yield engine
     await engine.dispose()
+
+
+# --- Test-only harness schema (S1-D4) ------------------------------------------------------
+# Marker table for test-only actors. It exists only in "<POSTGRES_DB>_test", only for the
+# session that requests it, is created by the bootstrap administrator (not a migration and
+# not in `public`), and gives `larkova_app` exactly USAGE on the schema plus SELECT/INSERT
+# on the table.
+HARNESS_SCHEMA = "test_harness"
+HARNESS_MARKERS = f"{HARNESS_SCHEMA}.markers"
+
+_HARNESS_DDL = (
+    f"DROP SCHEMA IF EXISTS {HARNESS_SCHEMA} CASCADE",
+    f"CREATE SCHEMA {HARNESS_SCHEMA}",
+    f"CREATE TABLE {HARNESS_MARKERS} ("
+    " id uuid PRIMARY KEY DEFAULT gen_random_uuid(),"
+    " label text NOT NULL,"
+    " created_at timestamptz NOT NULL DEFAULT clock_timestamp())",
+    f"GRANT USAGE ON SCHEMA {HARNESS_SCHEMA} TO larkova_app",
+    f"GRANT SELECT, INSERT ON {HARNESS_MARKERS} TO larkova_app",
+)
+
+
+async def _run_admin_statements(settings: Settings, statements: tuple[str, ...]) -> None:
+    engine = admin_engine(settings)
+    try:
+        async with engine.begin() as conn:
+            for statement in statements:
+                await conn.execute(text(statement))
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def harness_schema(live_settings: Settings) -> Iterator[str]:
+    assert live_settings.postgres_db.endswith("_test"), "harness schema only in the test DB"
+    asyncio.run(_run_admin_statements(live_settings, _HARNESS_DDL))
+    try:
+        yield HARNESS_MARKERS
+    finally:
+        asyncio.run(
+            _run_admin_statements(
+                live_settings, (f"DROP SCHEMA IF EXISTS {HARNESS_SCHEMA} CASCADE",)
+            )
+        )
