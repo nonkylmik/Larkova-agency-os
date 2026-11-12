@@ -55,7 +55,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8-alpine
+    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
     # Access-control users only; the default user is disabled (ADR-008, D13). The start
     # script hashes the two secret files into an ACL file on a tmpfs and then runs
     # redis-server without persistence (Redis holds only reconstructible data).

@@ -59,11 +59,12 @@ jobs:
           (umask 077 && for name in redis_ratelimit_password redis_broker_password; do
             openssl rand -hex 32 | tr -d '\r\n' > "$secrets_dir/$name"
           done)
+          # Same pinned image reference as docker-compose.yml (see infrastructure/README.md).
           docker run -d --name larkova-redis -p 127.0.0.1:6379:6379 \
             -v "$secrets_dir:/run/secrets:ro" \
             -v "$GITHUB_WORKSPACE/infrastructure/docker/redis:/usr/local/etc/larkova-redis:ro" \
             --tmpfs /run/redis-acl \
-            --entrypoint sh redis:8-alpine /usr/local/etc/larkova-redis/start-redis.sh
+            --entrypoint sh redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3 /usr/local/etc/larkova-redis/start-redis.sh
           healthy() {
             docker exec larkova-redis sh -c \
               "tr -d '\r\n' < /run/secrets/redis_ratelimit_password | redis-cli --user ratelimit --askpass ping | grep -qx PONG"
