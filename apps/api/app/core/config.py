@@ -103,10 +103,11 @@ class Settings(BaseSettings):
     # --- Worker (ADR-008, ADR-009, D16, D30) ----------------------------------------
     # Concurrent actors per worker process; the worker's database pool is twice this
     # (ADR-009). Both timeouts are applied per connection on the worker engine, never on
-    # the shared `larkova_app` role (D16). The idle-in-transaction bound may not exceed
-    # the 10 s unit-of-work maximum (ADR-009); a statement runs inside one unit.
+    # the shared `larkova_app` role (D16). ADR-009's 5 s statement timeout is a ceiling
+    # (it can be lowered, never raised); the idle-in-transaction bound may not exceed the
+    # 10 s unit-of-work maximum.
     worker_threads: int = Field(default=2, ge=1, le=16)
-    worker_statement_timeout_ms: int = Field(default=5000, ge=100, le=10000)
+    worker_statement_timeout_ms: int = Field(default=5000, ge=100, le=5000)
     worker_idle_in_transaction_timeout_ms: int = Field(default=10000, ge=100, le=10000)
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)

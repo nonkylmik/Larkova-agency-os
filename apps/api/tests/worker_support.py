@@ -5,16 +5,24 @@
 - ``running_worker``: starts an in-process Dramatiq ``Worker`` and **always** calls
   ``stop()``, also when ``start()`` raised (the approved rule for a failed boot).
 - ``assert_event_loop_terminated``: the AsyncIO loop thread is gone, not merely stopped.
+- ``coroutine_tracker``: records every coroutine ``WorkerDatabase`` submits to the loop
+  (boot and disposal). After the worker has stopped, none may still be unstarted
+  (dropped: "coroutine ... was never awaited") or suspended (cut off: "Task was destroyed
+  but it is pending!"). This checks the condition itself; the warning and the log line
+  are emitted only at garbage collection, which pytest's per-phase warning capture and
+  ``pytest.raises`` tracebacks can delay past any in-test check.
 """
 
 import asyncio
+import inspect
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
+import pytest
 from dramatiq import Worker
 from dramatiq.asyncio import EventLoopThread, get_event_loop_thread
 from dramatiq.broker import Broker
@@ -158,6 +166,58 @@ def running_worker(broker: Broker, threads: int = 1) -> Iterator[Worker]:
 
 def event_loop_threads() -> list[threading.Thread]:
     return [t for t in threading.enumerate() if isinstance(t, EventLoopThread)]
+
+
+class CoroutineTracker:
+    """Records the coroutines WorkerDatabase submits to the loop and checks their fate."""
+
+    SUBMITTED = ("_boot_on_loop", "_dispose_bounded", "_dispose_on_loop")
+
+    def __init__(self) -> None:
+        self.coroutines: list[Coroutine[Any, Any, Any]] = []
+        # Set by a test whose scenario is a deliberately unconfirmed disposal (B6).
+        self.allow_cut_off = False
+
+    def install(self, monkeypatch: pytest.MonkeyPatch, cls: type) -> None:
+        for name in self.SUBMITTED:
+            monkeypatch.setattr(cls, name, self._recording(getattr(cls, name)))
+
+    def _recording(self, original: Callable[..., Any]) -> Callable[..., Any]:
+        tracker = self
+
+        def recording(self: Any, *args: Any, **kwargs: Any) -> Any:
+            coroutine = original(self, *args, **kwargs)
+            tracker.coroutines.append(coroutine)
+            return coroutine
+
+        return recording
+
+    def _in_state(self, state: str) -> list[str]:
+        return [c.cr_code.co_name for c in self.coroutines if inspect.getcoroutinestate(c) == state]
+
+    def never_started(self) -> list[str]:
+        return self._in_state(inspect.CORO_CREATED)
+
+    def cut_off(self) -> list[str]:
+        return self._in_state(inspect.CORO_SUSPENDED)
+
+    def assert_clean(self) -> None:
+        dropped = self.never_started()
+        for coroutine in self.coroutines:  # avoid a second report at garbage collection
+            if inspect.getcoroutinestate(coroutine) == inspect.CORO_CREATED:
+                coroutine.close()
+        assert not dropped, f"coroutines dropped without ever running: {dropped}"
+        if not self.allow_cut_off:
+            assert not self.cut_off(), f"coroutines cut off mid-run: {self.cut_off()}"
+
+
+@pytest.fixture
+def coroutine_tracker(monkeypatch: pytest.MonkeyPatch) -> CoroutineTracker:
+    from app.workers.runtime import WorkerDatabase
+
+    tracker = CoroutineTracker()
+    tracker.install(monkeypatch, WorkerDatabase)
+    return tracker
 
 
 def assert_event_loop_terminated() -> None:

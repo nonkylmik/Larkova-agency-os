@@ -31,7 +31,15 @@ installs it in ``before_worker_boot``, before any later middleware runs: a secon
 ``Worker.start()`` in the same process replaces the first worker's loop thread, and stopping
 either worker then stops the wrong one. ``WorkerDatabase`` refuses a second active instance
 and ``get_worker_engine`` refuses any loop but the engine's own, but neither can undo
-Dramatiq's global; the worker entrypoint (Stage 1e) must run exactly one Worker per process.
+Dramatiq's global, and multiple real Worker instances per process are not supported. The
+Stage 1e entrypoint must enforce exactly one Worker per process before starting it.
+
+Submitting work to the loop. ``asyncio.run_coroutine_threadsafe`` is not used: its callback
+wraps the coroutine in a Task even after the caller has given up, and when AsyncIO stops a
+blocked loop in the same batch, that Task's first step is dropped unstarted ("coroutine ...
+was never awaited", "Task was destroyed but it is pending!"). ``_LoopCall`` creates the
+coroutine on the loop thread, and only if the caller is still waiting; a Task it creates has
+its first step queued before the caller can return and anything can ask the loop to stop.
 
 Limit: if the loop thread is blocked permanently, cleanup scheduled on it cannot run. The
 engine then stays unpublished and the failure is reported, but it is not claimed to be
@@ -41,11 +49,13 @@ Status: Stage 1c. Exercised by test-only actors only; no entrypoint or productio
 """
 
 import asyncio
+import contextlib
 import enum
+import functools
 import logging
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 
@@ -122,6 +132,49 @@ def _running_asyncio_loop() -> asyncio.AbstractEventLoop:
     if thread is None or not thread.is_alive() or not thread.loop.is_running():
         raise WorkerDatabaseError("Dramatiq's AsyncIO event loop is not running")
     return thread.loop
+
+
+def _copy_outcome(future: "Future[None]", task: "asyncio.Task[None]") -> None:
+    """Hand a loop task's outcome to the waiting thread (retrieving any exception)."""
+    if future.done():
+        return
+    if task.cancelled():
+        future.set_exception(WorkerDatabaseError("Worker database operation was cancelled"))
+    elif (exc := task.exception()) is not None:
+        future.set_exception(exc)
+    else:
+        future.set_result(None)
+
+
+class _LoopCall:
+    """Run a coroutine on ``loop`` from another thread; the caller may give up first.
+
+    The coroutine object is created on the loop thread only, and only while the caller has
+    not given up (checked under ``_lock``), so no coroutine can be left unstarted.
+    """
+
+    def __init__(
+        self, loop: asyncio.AbstractEventLoop, make: Callable[[], Coroutine[None, None, None]]
+    ) -> None:
+        self._lock = threading.Lock()
+        self._gave_up = False
+        self._task: asyncio.Task[None] | None = None
+        self.future: Future[None] = Future()
+        loop.call_soon_threadsafe(self._begin, make)  # RuntimeError if the loop is closed
+
+    def _begin(self, make: Callable[[], Coroutine[None, None, None]]) -> None:
+        with self._lock:
+            if self._gave_up:  # the caller gave up first: create no coroutine at all
+                return
+            task = asyncio.get_running_loop().create_task(make())
+            self._task = task
+        task.add_done_callback(functools.partial(_copy_outcome, self.future))
+
+    def give_up(self) -> "asyncio.Task[None] | None":
+        """No task will be created after this; returns the task if one already was."""
+        with self._lock:
+            self._gave_up = True
+            return self._task
 
 
 @dataclass
@@ -231,14 +284,14 @@ class WorkerDatabase(Middleware):
         """Synchronous side: submit, wait until the work deadline, then give up and clean up."""
         handoff = _Handoff(work_deadline=deadline - self._cleanup_reserve)
         try:
-            future = asyncio.run_coroutine_threadsafe(self._boot_on_loop(handoff), loop)
+            call = _LoopCall(loop, lambda: self._boot_on_loop(handoff))
         except RuntimeError as exc:  # loop closed in the meantime
             raise WorkerDatabaseError(
                 "Dramatiq's AsyncIO event loop is not accepting work"
             ) from exc
         succeeded = False
         try:
-            future.result(timeout=max(0.0, handoff.work_deadline - time.monotonic()))
+            call.future.result(timeout=max(0.0, handoff.work_deadline - time.monotonic()))
             succeeded = True
         except TimeoutError:
             # Either this wait expired or the work's own wait_for did; both are a timeout.
@@ -253,7 +306,7 @@ class WorkerDatabase(Middleware):
             ) from exc
         finally:
             if not succeeded:
-                self._abandon(handoff, future, loop, deadline)
+                self._abandon(handoff, call, loop, deadline)
         with handoff.lock:
             engine = handoff.engine if handoff.published else None
         if engine is None:  # cannot happen: the coroutine returns normally only once published
@@ -319,20 +372,25 @@ class WorkerDatabase(Middleware):
     def _abandon(
         self,
         handoff: _Handoff,
-        future: "Future[None]",
+        call: _LoopCall,
         loop: asyncio.AbstractEventLoop,
         deadline: float,
     ) -> None:
         """The hook gives up: decide under the lock who owns the engine, then clean up."""
         if self._before_abandon is not None:
             self._before_abandon(handoff)
+        task = call.give_up()  # from here on, no boot coroutine can be created
         with handoff.lock:
             handoff.abandoned = True
             started = handoff.started
             engine = handoff.engine if handoff.published else None
             handoff.engine = None
             handoff.published = False
-        future.cancel()
+        if task is not None and started:
+            # Interrupt running work. An unstarted task is not cancelled: its first step is
+            # already queued ahead of any stop request, and it then sees `abandoned` itself.
+            with contextlib.suppress(RuntimeError):  # the loop has been closed meanwhile
+                loop.call_soon_threadsafe(task.cancel)
 
         def remaining() -> float:
             return max(0.0, deadline - time.monotonic())
@@ -355,12 +413,13 @@ class WorkerDatabase(Middleware):
         self, engine: AsyncEngine, loop: asyncio.AbstractEventLoop, seconds: float
     ) -> bool:
         try:
-            done = asyncio.run_coroutine_threadsafe(self._dispose_bounded(engine, seconds), loop)
+            call = _LoopCall(loop, lambda: self._dispose_bounded(engine, seconds))
         except RuntimeError:
             return False
         try:
-            done.result(timeout=seconds)
+            call.future.result(timeout=seconds)
         except Exception:
+            call.give_up()
             return False
         return True
 
@@ -384,14 +443,15 @@ class WorkerDatabase(Middleware):
             logger.error("Worker database engine not disposed: the event loop is not running")
             return WorkerDatabaseState.DISPOSE_FAILED
         try:
-            done = asyncio.run_coroutine_threadsafe(self._dispose_on_loop(engine, loop), loop)
+            call = _LoopCall(loop, lambda: self._dispose_on_loop(engine, loop))
         except RuntimeError:
             logger.error("Worker database engine not disposed: the event loop is closed")
             return WorkerDatabaseState.DISPOSE_FAILED
         try:
-            done.result(timeout=self._shutdown_dispose)
+            call.future.result(timeout=self._shutdown_dispose)
         except TimeoutError:
-            if done.done():
+            call.give_up()
+            if call.future.done():
                 logger.error("Worker database engine disposal failed (TimeoutError)")
                 return WorkerDatabaseState.DISPOSE_FAILED
             # Not cancelled: it may still finish while the loop runs. Not claimed as disposed.

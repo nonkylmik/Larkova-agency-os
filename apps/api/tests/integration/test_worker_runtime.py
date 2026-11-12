@@ -48,10 +48,12 @@ from app.workers.runtime import (
 )
 from tests.integration.conftest import admin_engine
 from tests.worker_support import (
+    CoroutineTracker,
     EngineSpy,
     EventLog,
     LifecycleRecorder,
     assert_event_loop_terminated,
+    coroutine_tracker,
     event_loop_threads,
     running_worker,
     wait_for,
@@ -84,12 +86,18 @@ def worker_connections(settings: Settings) -> int:
     return asyncio.run(_count_worker_connections(settings))
 
 
+__all__ = ["coroutine_tracker"]  # the tracker fixture, imported for this module
+
+
 @pytest.fixture(autouse=True)
-def _nothing_left_running(live_settings: Settings) -> Iterator[None]:
+def _nothing_left_running(
+    live_settings: Settings, coroutine_tracker: CoroutineTracker
+) -> Iterator[None]:
     assert get_event_loop_thread() is None and not event_loop_threads()
     baseline = threading.active_count()
     yield
     assert_event_loop_terminated()
+    coroutine_tracker.assert_clean()  # nothing dropped unstarted or cut off
     assert wait_for(lambda: threading.active_count() <= baseline, 5.0), "threads leaked"
     assert wait_for(lambda: worker_connections(live_settings) == 0, 5.0), (
         "a larkova-worker database connection is still open"
@@ -621,13 +629,8 @@ class _LoopBlocker(Middleware):
         thread.loop.call_soon_threadsafe(time.sleep, self.seconds)
 
 
-# Expected: the submitted coroutine is dropped unstarted because its future was cancelled
-# before the blocked loop could run it. That warning is the evidence that it never ran.
-@pytest.mark.filterwarnings(
-    "ignore:coroutine 'WorkerDatabase._boot_on_loop' was never awaited:RuntimeWarning"
-)
 def test_b2_the_hook_returns_even_when_the_loop_stops_scheduling(
-    stub_broker: StubBroker, live_settings: Settings
+    stub_broker: StubBroker, live_settings: Settings, coroutine_tracker: CoroutineTracker
 ) -> None:
     spy = EngineSpy()
     database = install_worker_database(
@@ -648,8 +651,9 @@ def test_b2_the_hook_returns_even_when_the_loop_stops_scheduling(
     elapsed = _timed_failed_start(stub_broker)  # stop() then waits for the block to end
     # The synchronous wait does not depend on the loop: it gave up at the work deadline.
     assert 1.5 - TOLERANCE_SECONDS <= elapsed <= 2.0 + TOLERANCE_SECONDS
-    # The boot coroutine never ran, so no engine was ever created (or published).
-    assert spy.created == []
+    # The boot coroutine was never even created: no engine exists and none is disposed of.
+    assert coroutine_tracker.coroutines == []
+    assert spy.created == [] and spy.dispose_calls == 0
     assert database.state is WorkerDatabaseState.FAILED
 
 
@@ -669,7 +673,9 @@ def test_b5_the_real_15_second_deadline_bounds_the_hook(
     assert database.state is WorkerDatabaseState.FAILED
 
 
-def test_b6_shutdown_disposal_is_bounded(stub_broker: StubBroker, live_settings: Settings) -> None:
+def test_b6_shutdown_disposal_is_bounded(
+    stub_broker: StubBroker, live_settings: Settings, coroutine_tracker: CoroutineTracker
+) -> None:
     async def slow_after_closing() -> None:
         await asyncio.sleep(3.0)  # connections are already closed; only the wait is slow
 
@@ -695,3 +701,8 @@ def test_b6_shutdown_disposal_is_bounded(stub_broker: StubBroker, live_settings:
     assert database.state is WorkerDatabaseState.DISPOSE_TIMED_OUT
     with pytest.raises(WorkerEngineUnavailable):
         get_worker_engine()
+    # The documented unconfirmed-disposal case: the disposal coroutine started (connections
+    # are closed) and only its slow tail was cut off when AsyncIO stopped the loop. Nothing
+    # was dropped unstarted. It is not claimed as disposed (state DISPOSE_TIMED_OUT).
+    assert coroutine_tracker.cut_off() == ["_dispose_on_loop"]
+    coroutine_tracker.allow_cut_off = True

@@ -19,9 +19,10 @@ from typing import Any
 
 import dramatiq
 import pytest
+from dramatiq import Worker
 from dramatiq.asyncio import EventLoopThread, get_event_loop_thread
 from dramatiq.brokers.stub import StubBroker
-from dramatiq.middleware import AsyncIO, Retries
+from dramatiq.middleware import AsyncIO, Middleware, Retries
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -41,9 +42,11 @@ from app.workers.runtime import (
 )
 from tests.conftest import TEST_DB_PASSWORD
 from tests.worker_support import (
+    CoroutineTracker,
     EngineSpy,
     EventLog,
     assert_event_loop_terminated,
+    coroutine_tracker,
     event_loop_threads,
     running_worker,
     wait_for,
@@ -58,12 +61,16 @@ async def _no_verify(engine: AsyncEngine, settings: Settings) -> None:
     return None
 
 
+__all__ = ["coroutine_tracker"]  # the tracker fixture, imported for this module
+
+
 @pytest.fixture(autouse=True)
-def _no_leaked_event_loop() -> Iterator[None]:
+def _no_leaked_event_loop(coroutine_tracker: CoroutineTracker) -> Iterator[None]:
     assert get_event_loop_thread() is None and not event_loop_threads()
     baseline = threading.active_count()
     yield
     assert_event_loop_terminated()
+    coroutine_tracker.assert_clean()  # nothing dropped unstarted or cut off
     assert wait_for(lambda: threading.active_count() <= baseline, 5.0), "threads leaked"
 
 
@@ -90,7 +97,7 @@ def test_worker_setting_defaults(settings: Settings) -> None:
         {"worker_threads": 0},
         {"worker_threads": 17},
         {"worker_statement_timeout_ms": 99},
-        {"worker_statement_timeout_ms": 10001},
+        {"worker_statement_timeout_ms": 5001},  # ADR-009: 5 s is a ceiling
         {"worker_idle_in_transaction_timeout_ms": 99},
         {"worker_idle_in_transaction_timeout_ms": 10001},
     ],
@@ -103,6 +110,18 @@ def test_worker_settings_are_validated(overrides: dict[str, int]) -> None:
             postgres_app_password=TEST_DB_PASSWORD,
             **overrides,  # type: ignore[arg-type]
         )
+
+
+def test_timeouts_accept_their_ceilings() -> None:
+    at_ceiling = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        app_env="test",
+        postgres_app_password=TEST_DB_PASSWORD,
+        worker_statement_timeout_ms=5000,
+        worker_idle_in_transaction_timeout_ms=10000,
+    )
+    assert at_ceiling.worker_statement_timeout_ms == 5000
+    assert at_ceiling.worker_idle_in_transaction_timeout_ms == 10000
 
 
 def test_boot_bounds_are_the_approved_values() -> None:
@@ -344,11 +363,13 @@ def test_a_swallowed_asyncio_start_failure_still_fails_the_boot(
 
 
 def test_only_one_active_database_per_process(settings: Settings) -> None:
-    """A second WorkerDatabase refuses to boot while one is active.
+    """The duplicate-WorkerDatabase guard: a second instance refuses while one is active.
 
-    Its hook is called directly: a second ``Worker.start()`` in the same process would make
-    Dramatiq's AsyncIO replace its process-global loop thread before any later middleware
-    runs (a Dramatiq limitation: one Worker per process; see app.workers.runtime).
+    This verifies the guard only. It does NOT show that several real Worker instances can
+    safely share a process; they cannot. A second ``Worker.start()`` in the same process
+    makes Dramatiq's AsyncIO replace its process-global loop thread before any later
+    middleware runs, so the hook is called directly here. Enforcing exactly one Worker per
+    process before starting it is the Stage 1e entrypoint's job (see app.workers.runtime).
     """
     first_broker, second_broker = _broker(), _broker()
     first = install_worker_database(first_broker, WorkerDatabase(settings, verify=_no_verify))
@@ -452,6 +473,157 @@ def test_b4_finished_after_abandonment_is_disposed_by_the_coroutine(settings: Se
     assert database.state is WorkerDatabaseState.FAILED
     with pytest.raises(WorkerEngineUnavailable):
         get_worker_engine()
+
+
+def test_b7_a_task_created_but_not_started_before_abandonment_exits_cleanly(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, coroutine_tracker: CoroutineTracker
+) -> None:
+    """The remaining window: the boot task exists but has not run when the hook gives up.
+
+    The loop is kept busy right after the task is created (its first step is queued), so
+    the hook gives up while the task is unstarted. The hook does not cancel it; when the
+    loop resumes, the task's first step runs before AsyncIO's stop request, sees
+    `abandoned` and creates nothing. Nothing is dropped and no engine exists.
+    """
+    from app.workers import runtime
+
+    original_begin = runtime._LoopCall._begin
+
+    def begin_then_block(self: Any, make: Any) -> None:
+        original_begin(self, make)
+        time.sleep(1.5)  # the loop is busy: the new task's first step stays queued
+
+    monkeypatch.setattr(runtime._LoopCall, "_begin", begin_then_block)
+    at_abandon: dict[str, Any] = {}
+
+    def record(handoff: Any) -> None:
+        at_abandon.update(
+            started=handoff.started, boot_coroutines=len(coroutine_tracker.coroutines)
+        )
+
+    spy = EngineSpy()
+    broker = _broker()
+    database = install_worker_database(
+        broker,
+        WorkerDatabase(
+            settings,
+            engine_factory=spy,
+            verify=_no_verify,
+            boot_deadline_seconds=1.0,
+            cleanup_reserve_seconds=0.3,
+            _test_before_abandon=record,
+        ),
+    )
+    started = time.monotonic()
+    with pytest.raises(WorkerDatabaseError, match="timed out"), running_worker(broker):
+        pass
+    # The task existed (its coroutine was created) but had not started when the hook gave up.
+    assert at_abandon == {"started": False, "boot_coroutines": 1}
+    assert time.monotonic() - started >= 1.5  # stop() waited for the busy loop
+    assert spy.created == [] and spy.dispose_calls == 0  # no engine, no disposal
+    assert database.state is WorkerDatabaseState.FAILED
+    # The autouse check then requires that coroutine to have run to completion.
+
+
+class _BlockLoop(Middleware):
+    """Blocks the AsyncIO loop for a while as the boot hook submits its work."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    def before_worker_boot(self, broker: Any, worker: Any) -> None:
+        if self.seconds:
+            thread = get_event_loop_thread()
+            assert thread is not None
+            thread.loop.call_soon_threadsafe(time.sleep, self.seconds)
+
+
+# Boot deadline 0.6 s with 0.2 s reserved for cleanup: the hook gives up at 0.4 s. The grid
+# places loop scheduling (a blocked loop) and boot completion (verification time) before,
+# at and after that moment, so abandonment races both the creation of the boot task and
+# its completion. Anchors (no block, no wait / a 1 s wait) guarantee both outcomes occur.
+_RACE_LOOP_BLOCKS = (0.0, 0.2, 0.39, 0.41)
+_RACE_VERIFY_SECONDS = (0.0, 0.19, 0.21, 0.39, 0.41, 1.0)
+_RACE_ROUNDS = 2
+
+
+def test_b8_repeated_race_between_abandonment_and_loop_scheduling_or_completion(
+    settings: Settings, coroutine_tracker: CoroutineTracker
+) -> None:
+    """Repeated race: caller abandonment vs. loop scheduling, task start-up and completion.
+
+    For every run: exactly one owner disposes of each engine created (no double disposal,
+    no leak); nothing is published after abandonment; every submitted coroutine has run to
+    completion once Worker.stop() returns; the synchronous hook never waits beyond its
+    deadline (plus the tested tolerance).
+    """
+    outcomes: dict[str, int] = {"ready": 0, "abandoned": 0}
+    for _ in range(_RACE_ROUNDS):
+        for block in _RACE_LOOP_BLOCKS:
+            for verify_seconds in _RACE_VERIFY_SECONDS:
+
+                async def slow_verify(
+                    engine: AsyncEngine, settings: Settings, wait: float = verify_seconds
+                ) -> None:
+                    await asyncio.sleep(wait)
+
+                spy = EngineSpy()
+                abandoned_handoffs: list[Any] = []
+                broker = _broker()
+                database = install_worker_database(
+                    broker,
+                    WorkerDatabase(
+                        settings,
+                        engine_factory=spy,
+                        verify=slow_verify,
+                        boot_deadline_seconds=0.6,
+                        cleanup_reserve_seconds=0.2,
+                        _test_before_abandon=abandoned_handoffs.append,
+                    ),
+                )
+                broker.add_middleware(_BlockLoop(block), after=AsyncIO)
+                worker = Worker(broker, worker_threads=1, worker_timeout=50)
+                started = time.monotonic()
+                try:
+                    try:
+                        worker.start()
+                        ready = True
+                    except WorkerDatabaseError:
+                        ready = False
+                    elapsed = time.monotonic() - started
+                    if ready:
+                        assert database.state is WorkerDatabaseState.READY
+                        assert database._engine is spy.created[0]
+                finally:
+                    worker.stop()
+
+                case = f"block={block} verify={verify_seconds}"
+                # 5. The synchronous caller never waits beyond its deadline.
+                assert elapsed <= 0.6 + TOLERANCE_SECONDS, (case, elapsed)
+                # 3. Nothing left behind after Worker.stop(): no loop thread, and every
+                #    submitted coroutine ran to completion (none unstarted or cut off).
+                assert_event_loop_terminated()
+                coroutine_tracker.assert_clean()
+                with pytest.raises(WorkerEngineUnavailable):
+                    get_worker_engine()
+                if ready:
+                    outcomes["ready"] += 1
+                    # 1 and 4. Published once, then disposed of once, by shutdown only.
+                    assert not abandoned_handoffs, case
+                    assert len(spy.created) == 1 and spy.dispose_calls == 1, case
+                    assert database.state is WorkerDatabaseState.DISPOSED, case
+                else:
+                    outcomes["abandoned"] += 1
+                    assert database.state is WorkerDatabaseState.FAILED, case
+                    # 2. Nothing published after abandonment, not even by a late finisher.
+                    (handoff,) = abandoned_handoffs
+                    assert handoff.abandoned and not handoff.published, case
+                    assert handoff.engine is None and database._engine is None, case
+                    # 1 and 4. Each engine created had exactly one owner and was disposed
+                    #    of exactly once (by the hook or by the coroutine, never both).
+                    assert len(spy.created) <= 1, case
+                    assert spy.dispose_calls == len(spy.created), case
+    assert outcomes["ready"] > 0 and outcomes["abandoned"] > 0, outcomes
 
 
 def test_shared_event_log_is_ordered_across_threads() -> None:
