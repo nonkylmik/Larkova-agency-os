@@ -15,14 +15,15 @@ from alembic import command
 from alembic.config import Config as AlembicConfig
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings, get_settings
+from app.core.redis import create_redis_client
 from app.database.bootstrap import bootstrap
 from app.main import create_app
+from app.modules.auth.rate_limit import AttemptLimiter
 
 API_ROOT = Path(__file__).resolve().parents[2]
 
@@ -119,16 +120,39 @@ async def _clean_database(request: pytest.FixtureRequest) -> AsyncIterator[None]
                 await conn.execute(text(f"TRUNCATE {', '.join(_DATA_TABLES)} CASCADE"))
         finally:
             await engine.dispose()
-        redis = Redis.from_url(
-            request.getfixturevalue("live_settings").redis_url.get_secret_value()
-        )
+        # Rate-limit counters are deleted by exact key name: the `ratelimit` Redis user is
+        # deliberately not granted SCAN or KEYS (ADR-008, D13).
+        redis = create_redis_client(request.getfixturevalue("live_settings"))
         try:
-            keys = [key async for key in redis.scan_iter("larkova:*")]
-            if keys:
-                await redis.delete(*keys)
+            await redis.delete(*_TOUCHED_REDIS_KEYS, *_TEST_CLIENT_IP_KEYS)
         finally:
             await redis.aclose()
     yield
+
+
+# TestClient requests come from the host "testclient", so these per-IP keys are fixed.
+_TEST_CLIENT_IP_KEYS = tuple(
+    f"larkova:{scope}:ip:testclient" for scope in ("login", "setup", "password")
+)
+# Every key the real AttemptLimiter builds during this session.
+_TOUCHED_REDIS_KEYS: set[str] = set()
+
+
+@pytest.fixture(autouse=True)
+def _record_rate_limit_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Record the rate-limit keys each test touches so the next test can delete them."""
+    if not INTEGRATION_ENABLED:
+        return
+    original = AttemptLimiter._keys
+
+    def recording(
+        self: AttemptLimiter, account_key: str | None, ip: str | None
+    ) -> list[tuple[str, int]]:
+        keys = original(self, account_key, ip)
+        _TOUCHED_REDIS_KEYS.update(key for key, _ in keys)
+        return keys
+
+    monkeypatch.setattr(AttemptLimiter, "_keys", recording)
 
 
 @pytest.fixture

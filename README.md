@@ -67,6 +67,12 @@ cp .env.example .env
 `.env` is git-ignored. The defaults are **development-only** values; see
 [Environment configuration](#environment-configuration).
 
+Redis passwords are never in `.env`: create the two local secret files
+`secrets/redis_ratelimit_password` and `secrets/redis_broker_password` as described in
+[secrets/README.md](secrets/README.md) (git-ignored). Redis runs with access-control users only
+(`ratelimit`, `broker`; the default user is disabled), and Redis and the API refuse to start
+without them.
+
 ## Docker startup
 
 ```bash
@@ -144,7 +150,8 @@ API and web app read the repository-root `.env`. Every variable is documented in
 | `APP_PUBLIC_URL` | Web app URL used to build setup links |
 | `SESSION_COOKIE_SECURE` | Must be `true` outside development/test (`false` only for local HTTP) |
 | `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` | Session lifetimes (30 min / 12 h) |
-| `REDIS_URL` | Redis connection |
+| `REDIS_URL` | Redis connection (never contains credentials) |
+| `REDIS_USERNAME`, `REDIS_RATELIMIT_PASSWORD_FILE` | Redis ACL user of the rate limiter and the **path** to its password file (see `secrets/README.md`) |
 | `READINESS_TIMEOUT_SECONDS` | Timeout for each dependency check |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` | Host port mappings for Compose |
 | `VITE_API_BASE_URL` | API base path used by the browser (exposed to the bundle; never put secrets in `VITE_*`) |
@@ -184,8 +191,8 @@ uv run pytest                                   # unit tests (integration tests 
 LARKOVA_INTEGRATION_TESTS=1 uv run pytest       # unit + integration (needs postgres & redis)
 uv run python -m app.openapi --check             # API contract up to date
 
-# Backend inside Docker
-docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 migrate pytest
+# Backend inside Docker (the secrets are mounted for this run only; `migrate` has none)
+docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -v ./secrets:/run/secrets:ro migrate pytest
 
 # Frontend (from apps/web)
 npm run generate:api      # regenerate src/generated/api.ts from docs/api/openapi.json
@@ -202,7 +209,8 @@ Integration tests always run against a separate `<POSTGRES_DB>_test` database (c
 bootstrapped and migrated automatically) because they truncate tables.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend checks
-against PostgreSQL and Redis service containers, the frontend checks, migration
+against a PostgreSQL service container and a Redis started with ACL users in a dedicated step
+(throwaway passwords generated per run), the frontend checks, migration
 reversibility, gitleaks secret scanning, `pip-audit`, `npm audit` (fails on high or
 critical) and Compose validation.
 

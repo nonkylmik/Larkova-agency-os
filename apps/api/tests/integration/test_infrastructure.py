@@ -61,16 +61,22 @@ async def test_migrations_applied_to_head(admin_db: AsyncEngine) -> None:
 
 
 def test_redis_round_trip(live_app: FastAPI) -> None:
+    # Uses only commands the `ratelimit` Redis user is granted (ADR-008, D13).
     @live_app.get("/api/v1/_test/redis")
     async def _redis() -> dict[str, str | None]:
         redis = live_app.state.redis
-        await redis.set("larkova:test:roundtrip", "ok", ex=10)
-        return {"value": await redis.get("larkova:test:roundtrip")}
+        key = "larkova:test:roundtrip"
+        await redis.incr(key)
+        await redis.expire(key, 10)
+        try:
+            return {"value": (await redis.mget([key]))[0]}
+        finally:
+            await redis.delete(key)
 
     with TestClient(live_app) as client:
         response = client.get("/api/v1/_test/redis")
 
-    assert response.json() == {"value": "ok"}
+    assert response.json() == {"value": "1"}
 
 
 # --- Database roles (ADR-006 §1, §2) -------------------------------------------

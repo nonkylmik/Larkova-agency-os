@@ -97,7 +97,7 @@ uv sync
 uv run ruff check . && uv run ruff format --check .
 uv run pytest                                          # unit tests
 LARKOVA_INTEGRATION_TESTS=1 uv run pytest              # + integration (uses <POSTGRES_DB>_test)
-docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 migrate pytest   # inside a container
+docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -v ./secrets:/run/secrets:ro migrate pytest   # inside a container
 uv run python -m app.database.bootstrap                # create/refresh DB roles (admin creds)
 uv run python -m app.openapi                           # re-export docs/api/openapi.json
 uv run alembic upgrade head

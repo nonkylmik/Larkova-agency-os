@@ -3,16 +3,20 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 from sqlalchemy import URL
 
+from app.core.secrets import read_secret_file
+
 # Repository root `.env`, used when running the API directly on a developer machine.
 # Inside containers this path does not exist and configuration comes from the
 # process environment instead.
 _PARENTS = Path(__file__).resolve().parents  # core, app, api, apps, <repo root>
-_REPO_ROOT_ENV = _PARENTS[4] / ".env" if len(_PARENTS) > 4 else None
+_REPO_ROOT = _PARENTS[4] if len(_PARENTS) > 4 else None
+_REPO_ROOT_ENV = _REPO_ROOT / ".env" if _REPO_ROOT is not None else None
 
 Environment = Literal["development", "test", "staging", "production"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -69,7 +73,13 @@ class Settings(BaseSettings):
     postgres_migrator_password: SecretStr | None = None
     postgres_app_password: SecretStr
 
+    # --- Redis (ADR-008, D13) ----------------------------------------------------
+    # The URL stays credential-free: the access-control user and the password file are
+    # separate settings, and the password is read only from that file (S1-D3, S1-D11).
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    redis_username: str | None = Field(default=None, min_length=1)
+    # Relative paths are resolved against the repository root (where `.env` lives).
+    redis_ratelimit_password_file: Path | None = None
 
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
@@ -95,6 +105,33 @@ class Settings(BaseSettings):
         if not self.session_cookie_secure and self.app_env not in ("development", "test"):
             raise ValueError("SESSION_COOKIE_SECURE=false is only allowed in development and test")
         return self
+
+    @model_validator(mode="after")
+    def _redis_credentials_are_complete(self) -> "Settings":
+        if (self.redis_username is None) != (self.redis_ratelimit_password_file is None):
+            raise ValueError(
+                "REDIS_USERNAME and REDIS_RATELIMIT_PASSWORD_FILE must be set together"
+            )
+        if self.redis_username is not None:
+            parsed = urlsplit(self.redis_url.get_secret_value())
+            if parsed.username or parsed.password:
+                raise ValueError(
+                    "REDIS_URL must not contain credentials when REDIS_USERNAME is set"
+                )
+        return self
+
+    def redis_credentials(self) -> tuple[str, SecretStr] | None:
+        """The rate limiter's Redis username and password, read from its secret file.
+
+        Fails closed with ``SecretFileError`` (no secret contents in the message).
+        Returns None only when no Redis user is configured at all.
+        """
+        if self.redis_username is None or self.redis_ratelimit_password_file is None:
+            return None
+        path = self.redis_ratelimit_password_file
+        if not path.is_absolute() and _REPO_ROOT is not None:
+            path = _REPO_ROOT / path
+        return self.redis_username, read_secret_file(path, "REDIS_RATELIMIT_PASSWORD_FILE")
 
     @property
     def is_production(self) -> bool:

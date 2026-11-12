@@ -33,12 +33,8 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U larkova_ci -d larkova_ci"
           --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:8-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+      # Redis is not a service container: it needs the repository's ACL start script, so it
+      # is started in a dedicated step after checkout (S1-D5).
     env:
       APP_ENV: test
       POSTGRES_HOST: 127.0.0.1
@@ -54,6 +50,31 @@ jobs:
       LARKOVA_INTEGRATION_TESTS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start Redis with ACL users (ADR-008 D13, S1-D5)
+        working-directory: .
+        run: |
+          # Throwaway passwords for this run only: generated here, never printed.
+          secrets_dir="$RUNNER_TEMP/larkova-secrets"
+          mkdir -p "$secrets_dir"
+          (umask 077 && for name in redis_ratelimit_password redis_broker_password; do
+            openssl rand -hex 32 | tr -d '\r\n' > "$secrets_dir/$name"
+          done)
+          docker run -d --name larkova-redis -p 127.0.0.1:6379:6379 \
+            -v "$secrets_dir:/run/secrets:ro" \
+            -v "$GITHUB_WORKSPACE/infrastructure/docker/redis:/usr/local/etc/larkova-redis:ro" \
+            --tmpfs /run/redis-acl \
+            --entrypoint sh redis:8-alpine /usr/local/etc/larkova-redis/start-redis.sh
+          healthy() {
+            docker exec larkova-redis sh -c \
+              "tr -d '\r\n' < /run/secrets/redis_ratelimit_password | redis-cli --user ratelimit --askpass ping | grep -qx PONG"
+          }
+          for _ in $(seq 1 30); do healthy && break; sleep 1; done
+          healthy || { docker logs larkova-redis; exit 1; }
+          {
+            echo "REDIS_USERNAME=ratelimit"
+            echo "REDIS_RATELIMIT_PASSWORD_FILE=$secrets_dir/redis_ratelimit_password"
+            echo "LARKOVA_TEST_REDIS_BROKER_PASSWORD_FILE=$secrets_dir/redis_broker_password"
+          } >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.9"

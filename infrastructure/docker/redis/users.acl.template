@@ -1,0 +1,3 @@
+user default off resetpass resetkeys resetchannels -@all
+user ratelimit on #@RATELIMIT_PASSWORD_SHA256@ resetkeys ~larkova:* resetchannels -@all +acl|whoami +ping +mget +incrby +expire +del +multi +exec
+user broker on #@BROKER_PASSWORD_SHA256@ resetkeys ~larkova-tasks ~larkova-tasks:* resetchannels -@all +acl|whoami +select +evalsha +script|load +zadd +hset +hget +hmget +hexists +hdel +hlen +rpush +lpop +sadd +srem +scard +del

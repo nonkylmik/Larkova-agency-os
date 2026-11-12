@@ -166,7 +166,7 @@ See [ADR-002](../decisions/ADR-002-INFRASTRUCTURE.md).
 | Environment | Where | Composition |
 | --- | --- | --- |
 | Local development | Developer machine, Docker Desktop | `docker compose`: web (Vite dev server), api (uvicorn --reload), migrate (one-shot), postgres, redis |
-| CI | GitHub Actions | Lint, type-check, tests (with PostgreSQL and Redis service containers), build, scans |
+| CI | GitHub Actions | Lint, type-check, tests (PostgreSQL service container; Redis with ACL users started in a dedicated step), build, scans |
 | Production (planned, M7) | Cloud provider (ADR pending) | Containerised api + worker, static web bundle behind CDN, managed PostgreSQL and Redis, secrets manager |
 
 The same container images and the same environment-variable contract are used everywhere;

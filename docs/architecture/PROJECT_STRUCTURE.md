@@ -39,7 +39,8 @@ larkova-agency-os/
 │       └── package.json / package-lock.json
 ├── agents/                       AI employee definitions by department (reserved, M2c+)
 ├── packages/                     Shared packages (reserved; see each README)
-├── infrastructure/               Deployment, monitoring, ops (reserved, M7)
+├── infrastructure/               docker/redis/ (Redis ACL start-up, in use); deployment, monitoring, ops (reserved, M7)
+├── secrets/                      Local secret files (git-ignored except README.md)
 ├── docs/                         Architecture, ADRs, roadmap, API, security, business, agents
 ├── scripts/check.sh              Runs all CI checks locally
 ├── .github/                      CI workflow, Dependabot
