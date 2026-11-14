@@ -24,7 +24,7 @@ from dramatiq import Worker
 from dramatiq.asyncio import get_event_loop_thread
 from dramatiq.broker import Broker
 from dramatiq.brokers.stub import StubBroker
-from dramatiq.middleware import AsyncIO, Middleware, Retries
+from dramatiq.middleware import AsyncIO, Middleware, Retries, TimeLimit
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
@@ -139,7 +139,7 @@ def test_both_brokers_have_the_same_middleware_stack(live_settings: Settings) ->
     try:
         stub = StubBroker(middleware=task_broker_middleware())
         assert [type(m) for m in stub.middleware] == [type(m) for m in redis_broker.middleware]
-        assert [type(m) for m in stub.middleware] == [Retries, AsyncIO]
+        assert [type(m) for m in stub.middleware] == [Retries, TimeLimit, AsyncIO]
     finally:
         redis_broker.close()
         redis_broker.client.close()
@@ -271,7 +271,7 @@ def test_lifecycle_order_and_same_loop(broker: Broker, queue: str, live_settings
     spy = EngineSpy(events)
     broker.add_middleware(LifecycleRecorder(events, "outer"), before=Retries)  # list position 0
     database = install_worker_database(broker, WorkerDatabase(live_settings, engine_factory=spy))
-    assert [type(m) for m in broker.middleware][1:] == [Retries, AsyncIO, WorkerDatabase]
+    assert [type(m) for m in broker.middleware][1:] == [Retries, TimeLimit, AsyncIO, WorkerDatabase]
 
     @dramatiq.actor(broker=broker, queue_name=queue, actor_name=f"{queue}-work")
     async def work() -> None:
@@ -643,7 +643,7 @@ def test_b2_the_hook_returns_even_when_the_loop_stops_scheduling(
         ),
     )
     stub_broker.add_middleware(_LoopBlocker(4.0), after=AsyncIO)  # between AsyncIO and us
-    assert [type(m) for m in stub_broker.middleware][1:4] == [
+    assert [type(m) for m in stub_broker.middleware][2:5] == [
         AsyncIO,
         _LoopBlocker,
         WorkerDatabase,

@@ -22,7 +22,7 @@ import pytest
 from dramatiq import Worker
 from dramatiq.asyncio import EventLoopThread, get_event_loop_thread
 from dramatiq.brokers.stub import StubBroker
-from dramatiq.middleware import AsyncIO, Middleware, Retries
+from dramatiq.middleware import AsyncIO, Middleware, Retries, TimeLimit
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -179,9 +179,9 @@ def test_worker_engine_opens_no_connection(settings: Settings) -> None:
 # --- Middleware stack and installation ----------------------------------------------------
 
 
-def test_task_broker_middleware_is_retries_then_asyncio() -> None:
+def test_task_broker_middleware_is_retries_time_limit_then_asyncio() -> None:
     first, second = task_broker_middleware(), task_broker_middleware()
-    assert [type(m) for m in first] == [Retries, AsyncIO]
+    assert [type(m) for m in first] == [Retries, TimeLimit, AsyncIO]
     assert first[0].max_retries == 0
     assert all(a is not b for a, b in zip(first, second, strict=True))  # fresh instances
 
@@ -190,8 +190,8 @@ def test_install_puts_the_database_directly_after_asyncio(settings: Settings) ->
     broker = _broker()
     database = install_worker_database(broker, WorkerDatabase(settings))
     types = [type(m) for m in broker.middleware]
-    assert types == [Retries, AsyncIO, WorkerDatabase]
-    assert broker.middleware[2] is database
+    assert types == [Retries, TimeLimit, AsyncIO, WorkerDatabase]
+    assert broker.middleware[3] is database
 
 
 def test_install_refuses_without_exactly_one_asyncio(settings: Settings) -> None:

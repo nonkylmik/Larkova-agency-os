@@ -29,6 +29,9 @@ MIGRATOR_DB_ROLE = "larkova_migrator"
 # (ADR-006 Amendment 2). It cannot log in and has no BYPASSRLS.
 RLS_READER_DB_ROLE = "larkova_rls_reader"
 
+# Dramatiq TimeLimit default (ADR-009 D15: 1,200 s).
+DEFAULT_TASK_HARD_TIME_LIMIT_SECONDS = 1200
+
 
 class MissingCredentialError(RuntimeError):
     """A component needed credentials that this process was not given."""
@@ -110,6 +113,16 @@ class Settings(BaseSettings):
     worker_statement_timeout_ms: int = Field(default=5000, ge=100, le=5000)
     worker_idle_in_transaction_timeout_ms: int = Field(default=10000, ge=100, le=10000)
 
+    # --- Task timeouts (ADR-009 D15, ADR-008 C1) -------------------------------------
+    # Upper bound for any cooperative timeout (app.workers.timeouts). ADR-009's 900 s is
+    # a ceiling; the minimum of 60 s keeps the 60 s default cooperative timeout valid.
+    task_max_timeout_seconds: int = Field(default=900, ge=60, le=900)
+    # Dramatiq TimeLimit: a best-effort backstop only, never a correctness guarantee
+    # (ADR-009 §7). It must be longer than any cooperative timeout.
+    task_hard_time_limit_seconds: int = Field(
+        default=DEFAULT_TASK_HARD_TIME_LIMIT_SECONDS, ge=61, le=3600
+    )
+
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
 
     @field_validator("cors_allowed_origins", "app_allowed_origins", mode="before")
@@ -148,6 +161,19 @@ class Settings(BaseSettings):
                     "REDIS_URL must not contain credentials when REDIS_USERNAME is set"
                 )
         return self
+
+    @model_validator(mode="after")
+    def _hard_time_limit_exceeds_cooperative_timeouts(self) -> "Settings":
+        if self.task_hard_time_limit_seconds <= self.task_max_timeout_seconds:
+            raise ValueError(
+                "TASK_HARD_TIME_LIMIT_SECONDS must be greater than TASK_MAX_TIMEOUT_SECONDS"
+            )
+        return self
+
+    @property
+    def task_hard_time_limit_ms(self) -> int:
+        """The TimeLimit value in milliseconds, the unit Dramatiq expects."""
+        return self.task_hard_time_limit_seconds * 1000
 
     def redis_credentials(self) -> tuple[str, SecretStr] | None:
         """The rate limiter's Redis username and password, read from its secret file.
