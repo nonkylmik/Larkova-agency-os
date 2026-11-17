@@ -16,9 +16,16 @@ concurrency:
 # Third-party actions are pinned to commit SHAs; the comment shows the version.
 jobs:
   backend:
-    name: Backend (ruff, migrations, pytest)
+    name: Backend (ruff, migrations, pytest) - CPython ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Exact CPython patch versions (uv-managed; the newest uv 0.12.9 provides). The Docker image
+    # runs 3.13.18; see infrastructure/README.md, "Python image pin". 3.12 is tested because
+    # pyproject.toml declares requires-python >= 3.12.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13.15", "3.12.14"]
     defaults:
       run:
         working-directory: apps/api
@@ -48,6 +55,9 @@ jobs:
       SESSION_COOKIE_SECURE: "false"
       REDIS_URL: redis://127.0.0.1:6379/0
       LARKOVA_INTEGRATION_TESTS: "1"
+      # Checked inside the pytest process (tests/conftest.py): implementation, exact version,
+      # GIL status and the uv-synced virtual environment. A mismatch fails before any test runs.
+      LARKOVA_EXPECTED_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start Redis with ACL users (ADR-008 D13, S1-D5)
@@ -79,6 +89,7 @@ jobs:
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.9"
+          python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       - name: Install dependencies
