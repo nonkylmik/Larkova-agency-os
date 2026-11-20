@@ -104,7 +104,8 @@ Long-running work executes outside the HTTP request cycle:
 
 1. The API validates a request, creates a `tasks` row (state `queued`) and, after commit, sends a
    Redis message that carries **identifiers only** and grants no authority.
-2. A worker process (same codebase, `app/workers`, entry point `dramatiq app.workers.main`)
+2. A worker process (same codebase, `app/workers`, entry point `python -m app.workers.main`,
+   ADR-008 Amendment 1)
    receives it, loads the task under RLS as the task's creator, re-checks the creator's current
    authority, claims it with a database lease, and executes it.
 3. Every state transition is written as a `task_event`; each attempt is a `task_executions` row;

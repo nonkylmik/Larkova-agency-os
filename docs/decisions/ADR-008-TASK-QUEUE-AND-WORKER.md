@@ -6,7 +6,11 @@
   C1–C5**: proven in Stage 1, except C1d (Stage 4) and C3b (Stage 5) (S1-D2). Neither acceptance nor
   D2 authorizes any implementation stage or installing the dependency.
   Decision numbers: [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
-- **Date:** 2026-11-11
+  **Amendment 1** (worker process, health and shutdown; below): design frozen by the owner
+  2026-11-20 (Stage 1e plan, revision 15 final; S1e-D1–S1e-D14). Implementation is pending in
+  commits 1e.1–1e.3, each separately authorized (S1e-D13). The amendment does not change the
+  conditional acceptance above.
+- **Date:** 2026-11-11 (Amendment 1: 2026-11-20)
 - **Deciders:** Project owner; Principal Software Architect (AI-assisted)
 - **Supersedes:** — (resolves the open "queue library" decision in ADR-001 and SYSTEM_ARCHITECTURE §5)
 
@@ -94,16 +98,20 @@ This is an engineering and project licensing decision, not a formal legal opinio
 
 | Service | Command | Purpose |
 | --- | --- | --- |
-| `worker` | `dramatiq app.workers.main` | Executes tasks |
+| `worker` | `python -m app.workers.main` (Amendment 1) | Executes tasks |
 | `scheduler` | `python -m app.workers.reconciler` | Re-dispatches due tasks and recovers expired leases, through the `dispatch` functions only, as the separate database identity `larkova_scheduler` (ADR-006 Amendment 3) |
 
-Both depend on `migrate` completing successfully. Health: a heartbeat key in Redis with a TTL,
-checked by the Compose health check. Graceful shutdown: SIGTERM stops consumption and waits for
-in-flight work; anything unfinished is recovered through its database lease (ADR-009).
+Both depend on `migrate` completing successfully. Worker health: a local heartbeat file checked by
+the `worker` service's Compose health check (Amendment 1). This mechanism is the worker's only;
+Amendment 1 does not define the scheduler's health check, which belongs to the Stage 5 scheduler
+plan. Worker graceful shutdown: a shutdown request stops consumption and gives worker threads up
+to `WORKER_SHUTDOWN_TIMEOUT_SECONDS` to finish their current messages, within a bounded total
+shutdown (Amendment 1); work still running is abandoned when the process ends and, once task
+execution and lease recovery are implemented, is recovered through its database lease (ADR-009).
 
 Docker Compose remains the canonical runtime (ADR-002). On the Windows host, tests use
 `StubBroker` and an in-process `Worker` against a real `RedisBroker`; Dramatiq's process-spawning
-CLI is not used on the host. Stage 1 verifies this approach first.
+CLI is not used (Amendment 1). Stage 1 verifies this approach first.
 
 ### Acceptance conditions (all must pass before this ADR can be accepted)
 
@@ -133,9 +141,9 @@ are in the approved Stage 1 execution plan (revision 4).
 ## Consequences
 
 - One new runtime dependency (plus nothing transitive beyond the existing `redis` client).
-- Dramatiq's role is deliberately thin: transport, worker process management and delayed
-  delivery. Every guarantee lives in PostgreSQL, so the library could be replaced without changing
-  the task model.
+- Dramatiq's role is deliberately thin: transport, worker threads and delayed delivery; the
+  process lifecycle belongs to Larkova's entrypoint (Amendment 1). Every guarantee lives in
+  PostgreSQL, so the library could be replaced without changing the task model.
 - Redis remains reconstructible-only (no persistence in development); lost messages are re-sent by
   the scheduler.
 - New settings, each added to `.env.example` with a comment **in the stage that first uses it**
@@ -143,7 +151,8 @@ are in the approved Stage 1 execution plan (revision 4).
   `REDIS_RATELIMIT_PASSWORD_FILE`, `TASK_BROKER_HOST`, `TASK_BROKER_PORT`, `TASK_BROKER_DB`,
   `TASK_BROKER_USERNAME`, `TASK_BROKER_PASSWORD_FILE`, `WORKER_THREADS`, `TASK_MAX_TIMEOUT_SECONDS`,
   `TASK_HARD_TIME_LIMIT_SECONDS`, `WORKER_STATEMENT_TIMEOUT_MS`,
-  `WORKER_IDLE_IN_TRANSACTION_TIMEOUT_MS`. Later stages: lease, renewal and unit-of-work settings
+  `WORKER_IDLE_IN_TRANSACTION_TIMEOUT_MS`, `WORKER_SHUTDOWN_TIMEOUT_SECONDS`,
+  `WORKER_LOOP_STALL_SECONDS` (Amendment 1). Later stages: lease, renewal and unit-of-work settings
   (Stage 4); `TASK_RECONCILE_INTERVAL_SECONDS`, `TASK_DISPATCH_TIMEOUT_SECONDS`,
   `TASK_BROKER_DEAD_LETTER_RETENTION_HOURS`, `POSTGRES_SCHEDULER_PASSWORD` (Stage 5; ADR-006
   Amendment 3); `TASKS_DIAGNOSTIC_TYPES_ENABLED`, `TASK_MAX_ACTIVE_PER_CLIENT`,
@@ -173,3 +182,132 @@ customers needs a separate review (D2 condition 4).
   moving them to secret files is a separate security follow-up.
 - Multiple queues / priorities: deferred until a second class of work exists (M2b/M2c).
 - Production Redis (TLS, managed service, ACL management): M7.
+
+## Amendment 1 (2026-11-20): worker process, health and shutdown
+
+**Status.** Design frozen by the owner on 2026-11-20 (Stage 1e plan, revision 15 final; decisions
+S1e-D1–S1e-D14 in [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md)). Implementation follows in
+three commits, each separately authorized (S1e-D13): 1e.1 (in-process runtime), 1e.2 (process
+lifecycle) and 1e.3 (deployment). Until they are accepted, this amendment states the required
+design, not existing behaviour.
+
+**Why.** Dramatiq 2.2.1's process launcher (the `dramatiq` CLI) handles only import and
+broker-connection errors from `Worker.start()`. When the worker database's boot fails with a
+`MiddlewareError`, `Worker.stop()` is never called and the non-daemon event-loop thread keeps the
+process alive; its shutdown waits up to 600 s by default and ends with an unbounded event-loop
+join. Neither can be fixed without modifying Dramatiq, which D2 forbids.
+
+1. **Entrypoint (S1e-D1, S1e-D8).** `python -m app.workers.main`: one process, one Dramatiq
+   `Worker`, public Dramatiq API only; scaling by more containers, never child processes. Its first
+   operation installs the SIGTERM and SIGINT handlers, which only record a shutdown request. The
+   worker refuses to start (exit 73) unless it runs on CPython 3.12 or 3.13 with the GIL enabled,
+   its heartbeat directory is exactly as required, no other `Worker` exists in the process, and
+   every `TimeLimit` watchdog thread is alive after the entrypoint has emitted `process_boot`
+   itself. In Compose it runs under `init: true`. `TimeLimit` remains a best-effort worker-thread
+   interruption backstop, not an execution deadline.
+2. **Actors and database access (S1e-D9).** Every actor is declared through Larkova's
+   `worker_actor`; any other actor is refused when declared, at boot and per message. Each handler
+   is bound to its message on the worker thread; a handler without message context on a worker
+   thread, or whose effective time limit is outside 61–3,600 s or infinite, is refused before it
+   runs. Handlers never receive the engine: each gets a handler-scoped database object usable only
+   from the handler's own task and only while it runs, and every statement and transaction
+   operation is refused unless issued by the task that owns the connection. A task belongs to the
+   handler whose task or execution context created it, through any number of descendants.
+   Handlers may not create tasks: any task other than an exactly identified library-internal one
+   fails the handler, even if it has finished; a task that cannot be attributed, or whose
+   attribution conflicts, fails every affected handler and stops the worker from accepting
+   further handlers. A handler counts as finished only when its coroutine, every task attributed
+   to it and its connections have ended. A connection counts as cleaned up only when it was
+   returned without an open transaction or its driver connection is confirmed closed; otherwise
+   the handler stays registered and disposal is deferred. Driver-level connection access is
+   forbidden by contract and a static scan; it is not enforced at runtime.
+
+   **Library-internal task allowlist (exact).** A task is library-internal only if both its
+   coroutine's code object and its creator's code object match one of these pairs by identity.
+   The creator is the first frame above `create_task` whose file is outside the standard-library
+   `asyncio` package. The allowlist is bound to SQLAlchemy 2.1.8 and asyncpg 0.32.0, a version
+   test fails on any upgrade until it is revalidated, and any other task fails closed.
+
+   | # | Coroutine | Creator |
+   | --- | --- | --- |
+   | 1 | `sqlalchemy.ext.asyncio.engine.AsyncConnection.close` | SQLAlchemy's `AsyncConnection` context-manager exit. **Unresolved:** the exact creator code object is not yet identified; it must be established by the required test before the allowlist is implemented |
+   | 2 | `asyncpg.connection.Connection._cancel` | `asyncpg.connection.Connection._cancel_current_command` |
+   | 3 | `sqlalchemy.dialects.postgresql.asyncpg.AsyncAdapt_asyncpg_connection._terminate_graceful_close` | `sqlalchemy.connectors.asyncio.AsyncAdapt_terminate.terminate` |
+
+   **Unresolved implementation verification (entry 1).** A reading of the SQLAlchemy 2.1.8 source,
+   not yet confirmed by any test, shows that `AsyncConnection.__aexit__` awaits the helper
+   `sqlalchemy.ext.asyncio.base._run_to_completion`, which is what calls `asyncio.create_task`.
+   Under the creator rule above, the creator could therefore be that helper rather than the
+   context-manager exit itself. This finding is recorded as an open question, not adopted as a
+   design change. **Mandatory prerequisite in commit 1e.1:** creator-identity tests on CPython 3.12
+   and on CPython 3.13 must establish the exact creator code object of entry 1 before any allowlist
+   implementation begins. No allowlist implementation may begin until both tests have established
+   the creator identity and the result is consistent with the frozen description above. If either
+   result contradicts the frozen description, work stops and a documented correction is presented
+   for the owner's approval before proceeding; the allowlist rule is not changed and no other code
+   object, `_run_to_completion` included, is substituted without that approval.
+3. **Worker health (S1e-D2).** Applies to the `worker` service only, not to the scheduler.
+   Replaces the Redis heartbeat key; no Redis ACL change. A heartbeat file in a directory of mode
+   exactly `0700`, file mode exactly `0600`, both owned by the worker user; deleted at process
+   start and at shutdown, replaced atomically, written only after the event loop has answered and
+   while every worker and consumer thread is alive. The health check accepts it only if it is
+   fresh and belongs to the running process (process ID and start time). It proves
+   responsiveness, not task success. Compose does not act on an unhealthy status.
+4. **Shutdown (S1e-D3, S1e-D7, S1e-D10).** A shutdown request (SIGTERM, or the worker's own
+   degraded state) stops consumption. `WORKER_SHUTDOWN_TIMEOUT_SECONDS` (T; default 30 s, 1–600)
+   is the time worker threads get to finish their current messages, not a guaranteed execution
+   time; Dramatiq separately allows consumer threads up to T to stop. The whole shutdown is
+   bounded at 2T + 20 s from the first request (at most 1,220 s), after which the process
+   terminates; Compose `stop_grace_period` is 1,230 s. The 20 s is the shutdown budget left after
+   the two joins, not an allocation to later phases. If cleanup cannot complete within the bound,
+   including when Redis is unreachable, the process ends with exit 71. The engine is disposed of
+   only when no worker thread is alive, no handler (with its tasks and connections) is registered,
+   no connection is checked out and task tracking is intact; otherwise disposal is deferred and
+   the exact state is recorded. A clean exit (0) requires every worker and consumer thread, the
+   event loop and its default executor to have ended, the loop to be closed and the engine to have
+   been disposed of. Every non-zero exit writes at most one best-effort diagnostic line directly
+   to standard error and then terminates immediately (`os._exit`), without logging; diagnostic
+   output never delays termination. Exit codes: 0 clean, 70 failed start, 71 shutdown incomplete
+   or unconfirmed or degraded self-shutdown, 72 event loop stalled, 73 refused before start. Work
+   still running is abandoned when the process ends and, once task execution and lease recovery
+   are implemented (Stages 4–5), is recovered through its database lease (ADR-009). After
+   `Worker.stop()`, the broker's Redis client is closed with `broker.client.close()`: `RedisBroker`
+   does not override Dramatiq's `Broker.close()`, which does nothing, so closing the broker alone
+   releases nothing.
+
+   **Shutdown requested before `Worker.start()`.** The main thread checks for a shutdown request
+   between the start-up steps. If one is seen before `Worker.start()` begins: (a) once
+   `process_boot` has run, `TimeLimit`'s watchdog thread, which Dramatiq 2.2.1 provides no way to
+   stop, must be inert (it holds no deadlines), otherwise exit 71; (b) once the broker has been
+   built, its Redis client is closed with `broker.client.close()` (no connection exists yet:
+   redis-py connects on first use); (c) no worker database engine and no event-loop thread may
+   exist, and the only live threads may be the main thread, the diagnostic-writer thread and, once
+   `process_boot` has run, the `TimeLimit` watchdog thread, otherwise exit 71. Only when (a)–(c)
+   hold does the process exit 0 (`shutdown_before_start`). A request that arrives after this
+   check is handled by the normal shutdown once `Worker.start()` has returned.
+5. **Blocked event loop (S1e-D4).** A watchdog thread checks the event loop with a plain callback;
+   without an answer within `WORKER_LOOP_STALL_SECONDS` (default 60 s, 10–600) the process
+   terminates (exit 72). The watchdog stays active during shutdown until the event loop is
+   intentionally stopped. Work in progress is abandoned and PostgreSQL rolls back its open
+   transactions.
+6. **Degraded worker (S1e-D9, S1e-D10).** A handler still running after its worker thread was
+   released (for example after `TimeLimit`, which does not stop the handler's coroutine), a lost
+   worker or consumer thread, a failed watchdog or a task-tracking fault puts the worker into a
+   permanent degraded state: it accepts no further handlers and shuts itself down within the same
+   bound, exiting 71.
+7. **Failed start (S1e-D10).** Worker boot is bounded at 15 s (Stage 1c) and its cleanup at 10 s;
+   if cleanup cannot be confirmed, the process terminates (exit 70).
+8. **Operational limitation (S1e-D14).** If starting the worker's internal diagnostic-writer thread
+   hangs at process start, nothing recovers automatically: the Compose health status becomes
+   unhealthy, but neither the restart policy nor Compose acts on it. Recovery is manual:
+   `docker compose kill worker` followed by `docker compose up -d worker` (immediate), or
+   `docker compose restart --timeout 1230 worker`.
+9. **Evidence (S1e-D6, S1e-D11).** The subprocess and signal evidence, C3a included, runs in the
+   Linux container and in CI and is skipped on the Windows host, with that reason. Task-tracking
+   evidence is required on CPython 3.12 and 3.13.
+10. **Carried forward.** Stage 4 entry requirements (S1e-D12): messages refused while a worker is
+    degraded must remain recoverable, not dead-lettered; acknowledgements stranded by a deadline
+    exit, a loop stall, a lost thread or a forced kill must be recoverable through leases or
+    Stage 5 recovery. T's 600 s maximum is revisited at Stage 4 against the lease duration
+    (S1e-D7). For the later deployment and monitoring milestone: monitoring must alert on a
+    persistently unhealthy worker.

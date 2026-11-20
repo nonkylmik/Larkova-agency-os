@@ -46,8 +46,11 @@ not yet merged to `main`). The conditions carried forward from M1 remain binding
 C1–C5); Stage 1 execution plan approved. Decisions:
 [docs/decisions/M2A-DECISION-REGISTER.md](docs/decisions/M2A-DECISION-REGISTER.md).
 
-**Implementation is authorized one commit at a time.** Each Stage 1 commit (1.0, then 1a–1f) and
-every later M2a stage needs the owner's explicit authorization *for that commit*; after each commit,
+**Implementation is authorized one commit at a time.** Each Stage 1 commit (1.0, 1a–1d, the
+Stage 1e commits 1e.0, 1e.1, 1e.2 and 1e.3, then 1f) and every later M2a stage needs the owner's
+explicit authorization *for that commit*; Stage 1e is split into the documentation commit 1e.0 and
+three implementation commits (1e.1 in-process runtime, 1e.2 process lifecycle, 1e.3 deployment),
+each authorized separately (S1e-D13). After each commit,
 stop and report for review before doing anything else. Approval of a design, a plan or a previous
 commit never authorizes the next one. See [docs/ROADMAP.md](docs/ROADMAP.md) for the sequence and
 exit criteria.
