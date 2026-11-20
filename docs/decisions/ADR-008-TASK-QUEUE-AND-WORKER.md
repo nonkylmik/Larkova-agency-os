@@ -7,9 +7,10 @@
   D2 authorizes any implementation stage or installing the dependency.
   Decision numbers: [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md).
   **Amendment 1** (worker process, health and shutdown; below): design frozen by the owner
-  2026-11-20 (Stage 1e plan, revision 15 final; S1e-D1–S1e-D14). Implementation is pending in
-  commits 1e.1–1e.3, each separately authorized (S1e-D13). The amendment does not change the
-  conditional acceptance above.
+  2026-11-20 (Stage 1e plan, revision 15 final; S1e-D1–S1e-D15), with two corrections to item 2
+  after the Stage 1e.1 dependency probe (allowlist entry 1, gate G1; task names, check G6a).
+  Implementation is pending in commits 1e.1–1e.3, each separately authorized (S1e-D13). The
+  amendment does not change the conditional acceptance above.
 - **Date:** 2026-11-11 (Amendment 1: 2026-11-20)
 - **Deciders:** Project owner; Principal Software Architect (AI-assisted)
 - **Supersedes:** — (resolves the open "queue library" decision in ADR-001 and SYSTEM_ARCHITECTURE §5)
@@ -186,10 +187,12 @@ customers needs a separate review (D2 condition 4).
 ## Amendment 1 (2026-11-20): worker process, health and shutdown
 
 **Status.** Design frozen by the owner on 2026-11-20 (Stage 1e plan, revision 15 final; decisions
-S1e-D1–S1e-D14 in [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md)). Implementation follows in
-three commits, each separately authorized (S1e-D13): 1e.1 (in-process runtime), 1e.2 (process
-lifecycle) and 1e.3 (deployment). Until they are accepted, this amendment states the required
-design, not existing behaviour.
+S1e-D1–S1e-D15 in [M2A-DECISION-REGISTER.md](M2A-DECISION-REGISTER.md)). Item 2's allowlist
+entry 1 and its task-name rule were corrected by the owner on 2026-11-20 after gate G1 and probe
+check G6a of the Stage 1e.1 dependency probe. Implementation follows in three commits, each
+separately authorized (S1e-D13): 1e.1 (in-process runtime), 1e.2 (process lifecycle) and 1e.3
+(deployment). Until they are accepted, this amendment states the required design, not existing
+behaviour.
 
 **Why.** Dramatiq 2.2.1's process launcher (the `dramatiq` CLI) handles only import and
 broker-connection errors from `Worker.start()`. When the worker database's boot fails with a
@@ -225,27 +228,41 @@ join. Neither can be fixed without modifying Dramatiq, which D2 forbids.
    **Library-internal task allowlist (exact).** A task is library-internal only if both its
    coroutine's code object and its creator's code object match one of these pairs by identity.
    The creator is the first frame above `create_task` whose file is outside the standard-library
-   `asyncio` package. The allowlist is bound to SQLAlchemy 2.1.8 and asyncpg 0.32.0, a version
-   test fails on any upgrade until it is revalidated, and any other task fails closed.
+   `asyncio` package. For entry 1 there is a third identity check: the next frame above the
+   creator whose file is outside the standard-library `asyncio` package (the creator's immediate
+   caller outside `asyncio`) must be the code object of
+   `sqlalchemy.ext.asyncio.engine.AsyncConnection.__aexit__`. Every comparison is by code-object
+   identity, never by name. The allowlist is bound to SQLAlchemy 2.1.8 and asyncpg 0.32.0, a
+   version test fails on any upgrade until it is revalidated, and any other task fails closed.
 
-   | # | Coroutine | Creator |
-   | --- | --- | --- |
-   | 1 | `sqlalchemy.ext.asyncio.engine.AsyncConnection.close` | SQLAlchemy's `AsyncConnection` context-manager exit. **Unresolved:** the exact creator code object is not yet identified; it must be established by the required test before the allowlist is implemented |
-   | 2 | `asyncpg.connection.Connection._cancel` | `asyncpg.connection.Connection._cancel_current_command` |
-   | 3 | `sqlalchemy.dialects.postgresql.asyncpg.AsyncAdapt_asyncpg_connection._terminate_graceful_close` | `sqlalchemy.connectors.asyncio.AsyncAdapt_terminate.terminate` |
+   | # | Coroutine | Creator | Creator's immediate caller outside `asyncio` |
+   | --- | --- | --- | --- |
+   | 1 | `sqlalchemy.ext.asyncio.engine.AsyncConnection.close` | `sqlalchemy.ext.asyncio.base._run_to_completion` | `sqlalchemy.ext.asyncio.engine.AsyncConnection.__aexit__` (required) |
+   | 2 | `asyncpg.connection.Connection._cancel` | `asyncpg.connection.Connection._cancel_current_command` | not checked |
+   | 3 | `sqlalchemy.dialects.postgresql.asyncpg.AsyncAdapt_asyncpg_connection._terminate_graceful_close` | `sqlalchemy.connectors.asyncio.AsyncAdapt_terminate.terminate` | not checked |
 
-   **Unresolved implementation verification (entry 1).** A reading of the SQLAlchemy 2.1.8 source,
-   not yet confirmed by any test, shows that `AsyncConnection.__aexit__` awaits the helper
-   `sqlalchemy.ext.asyncio.base._run_to_completion`, which is what calls `asyncio.create_task`.
-   Under the creator rule above, the creator could therefore be that helper rather than the
-   context-manager exit itself. This finding is recorded as an open question, not adopted as a
-   design change. **Mandatory prerequisite in commit 1e.1:** creator-identity tests on CPython 3.12
-   and on CPython 3.13 must establish the exact creator code object of entry 1 before any allowlist
-   implementation begins. No allowlist implementation may begin until both tests have established
-   the creator identity and the result is consistent with the frozen description above. If either
-   result contradicts the frozen description, work stops and a documented correction is presented
-   for the owner's approval before proceeding; the allowlist rule is not changed and no other code
-   object, `_run_to_completion` included, is substituted without that approval.
+   **Entry 1 correction (gate G1, 2026-11-20; owner decision C2).** The frozen design (Stage 1e
+   plan, revision 15 final) named entry 1's creator as "SQLAlchemy's `AsyncConnection`
+   context-manager exit", which the owner fixed as the code object of
+   `AsyncConnection.__aexit__`. The mandatory creator-identity gate G1 contradicted that. With
+   SQLAlchemy 2.1.8, asyncpg 0.32.0 and Dramatiq 2.2.1 on CPython 3.12.14, 3.12.16, 3.13.15 and
+   3.13.18 (Windows host and Linux), every close task created on exit from `async with
+   engine.connect()` and `async with engine.begin()` (two per environment, ten in total) had the
+   coroutine `AsyncConnection.close`, the creator `_run_to_completion` (defined in
+   `sqlalchemy/ext/asyncio/base.py`, which calls `asyncio.create_task`) and, as its immediate
+   caller outside `asyncio`, `AsyncConnection.__aexit__`, which awaits that helper. Entries 2 and
+   3 matched the frozen pairs in every environment, and those paths created no other task.
+   `_run_to_completion` is a private, general-purpose helper, so the creator alone would also
+   accept code that calls it directly; requiring `AsyncConnection.__aexit__` as its immediate
+   caller keeps the frozen intent (the connection's context-manager exit) and refuses any other
+   caller at runtime. No other code object is accepted for entry 1.
+
+   **Task names (S1e-D15).** The task factory forwards `create_task`'s keyword arguments to
+   `asyncio.Task` unchanged. Explicitly given task names and contexts are preserved on CPython
+   3.12 and 3.13. A task created without a name is the one exception: on CPython 3.13 (observed
+   on 3.13.15 and 3.13.18), `create_task` sets the name of a factory-created task to the string
+   `"None"`, where the default would be `"Task-N"`; CPython 3.12 (3.12.14 and 3.12.16) keeps
+   `"Task-N"`. The runtime never relies on task names.
 3. **Worker health (S1e-D2).** Applies to the `worker` service only, not to the scheduler.
    Replaces the Redis heartbeat key; no Redis ACL change. A heartbeat file in a directory of mode
    exactly `0700`, file mode exactly `0600`, both owned by the worker user; deleted at process
