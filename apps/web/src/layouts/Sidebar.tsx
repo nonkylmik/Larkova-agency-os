@@ -25,24 +25,21 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     onClick={onNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                        "group relative flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-foreground"
-                          : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                          ? "border-primary/40 bg-gradient-to-r from-primary/30 to-primary/10 text-foreground shadow-[0_6px_24px_-10px_rgb(116_87_255/0.6)]"
+                          : "border-transparent text-muted-foreground hover:bg-secondary hover:text-foreground",
                       )
                     }
                   >
                     {({ isActive }) => (
                       <>
-                        {isActive && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary"
-                          />
-                        )}
                         <Icon
                           aria-hidden="true"
-                          className={cn("size-4", isActive ? "text-primary" : "text-muted-foreground")}
+                          className={cn(
+                            "size-4",
+                            isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+                          )}
                         />
                         {label}
                       </>

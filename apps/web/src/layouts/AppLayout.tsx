@@ -21,7 +21,7 @@ export function AppLayout() {
   return (
     <div className="min-h-dvh bg-background">
       {/* Desktop sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r bg-surface lg:block">
+      <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 border-r bg-surface/80 backdrop-blur lg:block">
         <Sidebar />
       </aside>
 

@@ -6,7 +6,7 @@ export function Card({ className, ...props }: ComponentProps<"section">) {
   return (
     <section
       className={cn(
-        "flex flex-col rounded-xl border bg-card text-card-foreground shadow-[0_1px_0_0_rgb(255_255_255/0.03)_inset]",
+        "flex flex-col rounded-xl border bg-card/90 text-card-foreground shadow-[0_1px_0_0_rgb(255_255_255/0.04)_inset,0_12px_40px_-24px_rgb(91_61_245/0.45)] backdrop-blur-sm",
         className,
       )}
       {...props}

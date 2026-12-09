@@ -16,6 +16,14 @@ const statusDisplay: Record<OverallStatus, { tone: StatusTone; label: string; sh
   unreachable: { tone: "error", label: "API unreachable", short: "Offline" },
 };
 
+/** Up to two initials for the avatar: first and last word of the display name. */
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  const first = parts.at(0) ?? "?";
+  const last = parts.length > 1 ? (parts.at(-1) ?? "") : "";
+  return (last ? first.charAt(0) + last.charAt(0) : first.slice(0, 2)).toUpperCase();
+}
+
 export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const { pathname } = useLocation();
   const title = findNavItem(pathname)?.label ?? "Larkova";
@@ -74,6 +82,12 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
               <span className="block text-[11px] text-muted-foreground capitalize">
                 {session.role ?? "no organization"}
               </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className="grid size-9 place-items-center rounded-full border border-primary/40 bg-secondary text-xs font-semibold tracking-wide shadow-[0_0_16px_-4px_rgb(139_108_255/0.6)]"
+            >
+              {initials(session.user.display_name)}
             </span>
             <Button variant="ghost" size="icon" onClick={() => void signOut()} aria-label="Sign out">
               <LogOut aria-hidden="true" />
