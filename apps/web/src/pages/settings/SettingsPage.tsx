@@ -21,12 +21,12 @@ const errorText = (error: unknown, fallback: string) => (error instanceof ApiErr
 function OneTimeLink({ link, onDone }: { link: string; onDone: () => void }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div role="status" className="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
+    <div role="status" className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-surface p-4 shadow-glow-soft">
       <p className="text-sm font-medium">One-time setup link: shown only now</p>
       <p className="text-xs text-muted-foreground">
         Hand it over through a trusted channel. It works once and expires in 24 hours.
       </p>
-      <code className="break-all rounded bg-surface px-2 py-1 text-xs">{link}</code>
+      <code className="break-all rounded-sm bg-background px-2 py-1.5 text-xs">{link}</code>
       <div className="flex gap-2">
         <Button size="sm" variant="outline" onClick={() => {
           void navigator.clipboard?.writeText(link).then(() => setCopied(true));
@@ -155,7 +155,7 @@ function MembersCard({ manage }: { manage: boolean }) {
                     <Button size="sm" variant="ghost" onClick={() => reissue.mutate(m.user_id)}>New link</Button>
                   )}
                   {editable && (
-                    <Button size="sm" variant="ghost"
+                    <Button size="sm" variant={m.user_status === "disabled" ? "ghost" : "destructive"}
                             onClick={() => update.mutate(() => membersService.setEnabled(m.user_id, m.user_status === "disabled"))}>
                       {m.user_status === "disabled" ? "Enable" : "Disable"}
                     </Button>

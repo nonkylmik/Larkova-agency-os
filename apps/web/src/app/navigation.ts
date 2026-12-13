@@ -2,6 +2,7 @@ import {
   Building2,
   ChartColumn,
   LayoutDashboard,
+  ListChecks,
   Megaphone,
   Network,
   PenTool,
@@ -29,7 +30,7 @@ export interface NavGroup {
 
 export const dashboardItem: NavItem = {
   path: "/dashboard",
-  label: "Dashboard",
+  label: "Overview",
   icon: LayoutDashboard,
   milestone: "M0",
   implemented: true,
@@ -40,7 +41,7 @@ export const dashboardItem: NavItem = {
 export const moduleItems: readonly NavItem[] = [
   {
     path: "/workforce",
-    label: "Workforce",
+    label: "AI Employees",
     icon: Network,
     milestone: "M3",
     implemented: false,
@@ -79,7 +80,7 @@ export const moduleItems: readonly NavItem[] = [
   },
   {
     path: "/creative-studio",
-    label: "Creative Studio",
+    label: "Creative Intelligence",
     icon: PenTool,
     milestone: "M4",
     implemented: false,
@@ -89,6 +90,28 @@ export const moduleItems: readonly NavItem[] = [
       "Copy and asset drafts grounded in the brand profile",
       "Review, revision and approval history",
     ],
+  },
+  {
+    path: "/tasks",
+    label: "Tasks & Workflows",
+    icon: ListChecks,
+    milestone: "M2",
+    implemented: false,
+    description: "The work queue behind every AI employee, with a record of each run.",
+    planned: [
+      "Task queue with status and history",
+      "Execution record for every attempt",
+      "Human approval checkpoints for externally visible actions",
+    ],
+  },
+  {
+    path: "/analytics",
+    label: "Analytics",
+    icon: ChartColumn,
+    milestone: "M5",
+    implemented: false,
+    description: "Campaign performance, usage and AI cost reporting.",
+    planned: ["Campaign performance", "Token usage and provider cost", "Client reports"],
   },
   {
     path: "/sales",
@@ -103,15 +126,6 @@ export const moduleItems: readonly NavItem[] = [
       "Outreach drafts that require human approval",
     ],
   },
-  {
-    path: "/analytics",
-    label: "Analytics",
-    icon: ChartColumn,
-    milestone: "M5",
-    implemented: false,
-    description: "Campaign performance, usage and AI cost reporting.",
-    planned: ["Campaign performance", "Token usage and provider cost", "Client reports"],
-  },
 ];
 
 export const settingsItem: NavItem = {
@@ -125,7 +139,7 @@ export const settingsItem: NavItem = {
 };
 
 export const navGroups: readonly NavGroup[] = [
-  { label: "Overview", items: [dashboardItem] },
+  { label: "Workspace", items: [dashboardItem] },
   { label: "Agency", items: moduleItems },
   { label: "System", items: [settingsItem] },
 ];

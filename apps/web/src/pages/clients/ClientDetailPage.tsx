@@ -98,7 +98,7 @@ function BrandProfileCard({ clientId, editable }: { clientId: string; editable: 
               return (
                 <div key={name}>
                   <dt className="text-xs font-medium text-muted-foreground">{label.replace(" (one per line)", "")}</dt>
-                  <dd className="mt-1 text-sm">{text || <span className="text-muted-foreground/60">—</span>}</dd>
+                  <dd className="mt-1 text-sm">{text || <span className="text-subtle">—</span>}</dd>
                 </div>
               );
             })}
@@ -150,7 +150,7 @@ function AccessCard({ clientId, manage }: { clientId: string; manage: boolean })
                 <span className="min-w-0 flex-1 truncate">{entry.display_name} <span className="text-muted-foreground">· {entry.email}</span></span>
                 <Badge variant={entry.basis === "owner" ? "default" : "outline"}>{entry.role.replace("client_", "")}</Badge>
                 {manage && entry.basis === "grant" && entry.user_id !== session?.user.id && (
-                  <Button variant="ghost" size="sm" onClick={() => revoke.mutate(entry.user_id)}>Revoke</Button>
+                  <Button variant="destructive" size="sm" onClick={() => revoke.mutate(entry.user_id)}>Revoke</Button>
                 )}
               </li>
             ))}
@@ -159,7 +159,7 @@ function AccessCard({ clientId, manage }: { clientId: string; manage: boolean })
         {manage && (
           <form className="flex flex-col gap-2 sm:flex-row" aria-label="Grant access"
                 onSubmit={(event) => { event.preventDefault(); if (userId) grant.mutate(); }}>
-            <Select aria-label="Member" value={userId} onChange={(event) => setUserId(event.target.value)} className="flex-1">
+            <Select aria-label="Member" value={userId} onChange={(event) => setUserId(event.target.value)} className="sm:flex-1">
               <option value="">Select a member…</option>
               {candidates.map((m) => <option key={m.user_id} value={m.user_id}>{m.display_name} ({m.email})</option>)}
             </Select>

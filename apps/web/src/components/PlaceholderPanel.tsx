@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 
+import { IconTile } from "@/components/IconTile";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -14,7 +15,7 @@ export interface PlaceholderMetric {
  */
 export function PlaceholderPanel({
   title,
-  icon: Icon,
+  icon,
   milestone,
   message,
   metrics = [],
@@ -28,12 +29,10 @@ export function PlaceholderPanel({
   className?: string;
 }) {
   return (
-    <Card className={className} aria-label={title}>
-      <CardHeader>
-        <div className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-lg border bg-surface text-muted-foreground">
-            <Icon className="size-4" aria-hidden="true" />
-          </span>
+    <Card className={cn("bg-surface", className)} aria-label={title}>
+      <CardHeader className="items-center">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <IconTile icon={icon} />
           <CardTitle>{title}</CardTitle>
         </div>
         <Badge variant="outline" title={`Arrives in milestone ${milestone}`}>
@@ -41,27 +40,19 @@ export function PlaceholderPanel({
         </Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
+        <p className="text-sm leading-relaxed text-muted-foreground">{message}</p>
         {metrics.length > 0 && (
-          <dl
-            className={cn(
-              "grid gap-3",
-              metrics.length >= 3 ? "grid-cols-3" : metrics.length === 2 ? "grid-cols-2" : "grid-cols-1",
-            )}
-          >
+          <dl className="mt-auto divide-y border-t text-sm">
             {metrics.map((metric) => (
-              <div
-                key={metric.label}
-                className="flex flex-col justify-between rounded-lg border border-dashed px-3 py-2.5"
-              >
-                <dt className="text-xs leading-snug text-muted-foreground">{metric.label}</dt>
-                <dd className="mt-1 text-lg font-semibold text-muted-foreground/60" aria-label="No data">
+              <div key={metric.label} className="flex items-center justify-between gap-4 py-2 last:pb-0">
+                <dt className="text-muted-foreground">{metric.label}</dt>
+                <dd className="text-subtle" aria-label="No data">
                   —
                 </dd>
               </div>
             ))}
           </dl>
         )}
-        <p className="text-sm leading-relaxed text-muted-foreground">{message}</p>
       </CardContent>
     </Card>
   );

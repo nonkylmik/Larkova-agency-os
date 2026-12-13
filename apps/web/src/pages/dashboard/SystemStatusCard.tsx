@@ -2,6 +2,7 @@ import { Activity, Database, Layers, Server, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { ErrorState } from "@/components/ErrorState";
+import { IconTile } from "@/components/IconTile";
 import { StatusDot, type StatusTone } from "@/components/StatusDot";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +20,7 @@ function describeError(error: unknown): string {
 }
 
 function ServiceRow({
-  icon: Icon,
+  icon,
   name,
   detail,
   status,
@@ -32,9 +33,7 @@ function ServiceRow({
   const tone: StatusTone = status === "ok" ? "ok" : "error";
   return (
     <li className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
-      <span className="grid size-8 place-items-center rounded-lg border bg-surface text-muted-foreground">
-        <Icon className="size-4" aria-hidden="true" />
-      </span>
+      <IconTile icon={icon} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">{name}</p>
         <p className="truncate text-xs text-muted-foreground">{detail}</p>
@@ -60,9 +59,7 @@ export function SystemStatusCard({ className }: { className?: string }) {
     <Card className={className} aria-label="System status">
       <CardHeader>
         <div className="flex items-center gap-2.5">
-          <span className="grid size-8 place-items-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
-            <Activity className="size-4" aria-hidden="true" />
-          </span>
+          <IconTile icon={Activity} />
           <CardTitle>System status</CardTitle>
         </div>
         {!isLoading && !error && (
@@ -75,7 +72,7 @@ export function SystemStatusCard({ className }: { className?: string }) {
           <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading system status">
             {[0, 1, 2].map((row) => (
               <div key={row} className="flex items-center gap-3">
-                <Skeleton className="size-8 rounded-lg" />
+                <Skeleton className="size-8 rounded-md" />
                 <div className="flex-1 space-y-1.5">
                   <Skeleton className="h-3.5 w-28" />
                   <Skeleton className="h-3 w-40" />
