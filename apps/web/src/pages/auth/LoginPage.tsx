@@ -12,7 +12,8 @@ import { AuthShell } from "@/pages/auth/AuthShell";
 function loginErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.isNetworkError) return "The Larkova API could not be reached.";
-    if (error.status === 503) return "Sign-in is temporarily unavailable. Try again shortly.";
+    // 502: the proxy is up but the API behind it is not. 503: the API cannot sign anyone in.
+    if (error.status === 502 || error.status === 503) return "Sign-in is temporarily unavailable. Try again shortly.";
   }
   return "Invalid email or password.";
 }
