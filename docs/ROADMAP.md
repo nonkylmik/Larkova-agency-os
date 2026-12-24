@@ -36,13 +36,26 @@ not an impressive demo.
   Content-Security-Policy plus `frame-ancestors`, `Referrer-Policy`, `X-Content-Type-Options`
   (owner decision 2026-11-11; implementation is outside M1).
 
+## What's next
+
+**AI agents are next on the roadmap.** No agent exists yet. The path to them follows the guiding
+rule above:
+
+1. **M2a, in progress:** finish the task system and execution records.
+2. **M2b:** the AI provider gateway.
+3. **M2c:** the agent runtime, which runs the first test agent end to end.
+4. **M3:** the first specialised AI employees, one department at a time.
+
+Also planned for the next big update, not yet assigned to a milestone: chats, a new plan system,
+UI fixes, and a core update that will be announced later.
+
 ## Milestone sequence
 
 | Milestone | Objective | Depends on | Status |
 | --- | --- | --- | --- |
 | **M0** | Project foundation | — | Complete (owner accepted 2026-11-11) |
 | **M1** | Authentication, RBAC and client management | M0 | Complete (owner accepted 2026-11-11; commit `5ed42ad`) |
-| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | M2a: design accepted (ADR-005 Am. 2, ADR-006 Am. 3, ADR-008 conditional, ADR-009); Stage 1 plan approved; implementation not yet authorized |
+| **M2** | Task system, execution records, AI provider gateway and agent runtime | M1 | M2a: design accepted (ADR-005 Am. 2, ADR-006 Am. 3, ADR-008 conditional, ADR-009); Stage 1 plan approved; stages 1a–1d built, Stage 1e in progress, authorized commit by commit. M2b and M2c (agent runtime): not started |
 | **M3** | COO and first specialized AI employees | M2 | Not started |
 | **M4** | Marketing and creative production | M3 | Not started |
 | **M5** | Campaign management and approvals | M4 | Not started |
@@ -210,3 +223,4 @@ record, cost tracking, permission enforcement and an approval checkpoint.
 | 2026-11-11 | M2a planning authorized and completed (proposal revisions 1–10). ADR-005 Amendment 2, ADR-006 Amendment 3 and ADR-009 accepted; ADR-008 conditionally accepted (evidence C1–C5). Decisions D1–D39 recorded in the M2a decision register. |
 | 2026-11-11 | D2 approved: Dramatiq (LGPLv3+), unmodified, for hosted server-side use only, with five binding conditions; dependency and licence inventory created. |
 | 2026-11-11 | M2a Stage 1 execution plan (revision 4) approved, with decisions S1-D1–S1-D13. Implementation is authorized commit by commit; the owner reviews every commit before the next. |
+| 2026-12-24 | Roadmap status updated at the owner's request: AI agents are next on the roadmap. The milestone sequence and the per-commit authorization rule for M2a are unchanged. |
