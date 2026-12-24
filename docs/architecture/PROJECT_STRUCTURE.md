@@ -1,6 +1,6 @@
 # Project Structure
 
-> Status: M0. "Reserved" means the location and responsibility are defined but no code exists yet.
+> Status: M1. "Reserved" means the location and responsibility are defined but no code exists yet.
 
 ```
 larkova-agency-os/
@@ -8,9 +8,12 @@ larkova-agency-os/
 │   ├── api/                      FastAPI backend (Python, uv)
 │   │   ├── app/
 │   │   │   ├── main.py           Application factory (uvicorn app.main:create_app --factory)
+│   │   │   ├── cli.py            Operator commands: bootstrap-owner, issue-setup-link
+│   │   │   ├── openapi.py        Exports the API contract to docs/api/openapi.json
 │   │   │   ├── api/              Router aggregation and version prefix (/api/v1)
-│   │   │   ├── core/             Config, logging, errors, middleware, Redis client
-│   │   │   ├── database/         Declarative Base, async engine, session dependency
+│   │   │   ├── core/             Config, logging, errors, middleware, Origin check, identity
+│   │   │   ├── database/         Base, models registry, sessions, transaction-local context,
+│   │   │   │                     role bootstrap, security self-check
 │   │   │   ├── modules/          Domain modules (see below)
 │   │   │   ├── ai/               AI layer (reserved until M2)
 │   │   │   └── workers/          Background worker (reserved until M2a)
@@ -27,7 +30,8 @@ larkova-agency-os/
 │       │   ├── pages/            Route-level pages (dashboard/ holds dashboard-only parts)
 │       │   ├── hooks/            TanStack Query hooks (server state)
 │       │   ├── services/         Typed API client and endpoint functions
-│       │   ├── types/            API contract types
+│       │   ├── generated/        API types generated from docs/api/openapi.json (never edited)
+│       │   ├── types/            Aliases over the generated contract
 │       │   └── lib/              Utilities (cn) — shadcn/ui convention
 │       ├── tests/                Vitest + Testing Library
 │       ├── public/               Static assets (favicon)
@@ -35,7 +39,8 @@ larkova-agency-os/
 │       └── package.json / package-lock.json
 ├── agents/                       AI employee definitions by department (reserved, M2c+)
 ├── packages/                     Shared packages (reserved; see each README)
-├── infrastructure/               Deployment, monitoring, ops (reserved, M7)
+├── infrastructure/               docker/redis/ (Redis ACL start-up, in use); deployment, monitoring, ops (reserved, M7)
+├── secrets/                      Local secret files (git-ignored except README.md)
 ├── docs/                         Architecture, ADRs, roadmap, API, security, business, agents
 ├── scripts/check.sh              Runs all CI checks locally
 ├── .github/                      CI workflow, Dependabot
@@ -51,8 +56,9 @@ larkova-agency-os/
 | Module | Responsibility | Status |
 | --- | --- | --- |
 | `system` | Health, readiness, system info | **Implemented (M0)** |
-| `auth` | Users, roles, permissions, authentication | Reserved (M1) |
-| `clients` | Clients, brand profiles, client isolation root | Reserved (M1) |
+| `auth` | Users, organizations, memberships, sessions, setup links, permissions, members API | **Implemented (M1)** |
+| `clients` | Clients, access grants, brand profiles, the client authorization gate | **Implemented (M1)** |
+| `audit` | Append-only audit log writer and read API | **Implemented (M1)** |
 | `tasks` | Durable tasks, task events, queueing | Reserved (M2a) |
 | `workforce` | Agent instances per client, status, history | Reserved (M2c/M3) |
 | `approvals` | Human approval checkpoints and workflows | Reserved (M2c/M5) |
@@ -85,5 +91,11 @@ All reserved; responsibilities in SYSTEM_ARCHITECTURE §6.
 | Python 3.12+ | Python 3.13 in Docker, CI and `.python-version`; `requires-python >=3.12` | Current stable; 3.12 remains supported. |
 | — | uv as Python package manager | Fast, lockfile-based, reproducible installs. |
 | SQLAlchemy driver | asyncpg (single driver for app and Alembic) | psycopg's async mode does not work on Windows' default event loop; asyncpg works on all platforms. |
-| TypeScript | Pinned to 6.0.x (not 7.x) | typescript-eslint supports TypeScript < 6.1. |
+| TypeScript | Pinned to exactly 5.9.3 | The newest version every tool officially supports: `openapi-typescript` 7.x declares a `^5` peer range and `typescript-eslint` supports < 6.1. Pinning removed the earlier npm `overrides` workaround. Revisit when `openapi-typescript` ships TypeScript 6/7 support (owner decision, 2026-11-11). |
+| `audit` module | New module (not in the M0 list) | Audit is cross-cutting and owned by neither auth nor clients. |
+| Members API | Lives in `modules/auth/members.py` | Membership is part of the identity model (ADR-003). |
+| Generated types location | `apps/web/src/generated/` | ADR-007 (single consumer; avoids workspaces). |
+| `pytest-asyncio` | Dev dependency | Async database tests without hand-written event-loop plumbing. |
+| Integration test database | Always `<POSTGRES_DB>_test` | Tests truncate tables; development data must never be touched. |
+| `alembic.ini` | No `timezone` setting | Windows lacks the IANA timezone database; it only affected comment dates. |
 | — | `httpx2` instead of `httpx` as test client | Starlette 1.10 deprecates `httpx` for its TestClient. |

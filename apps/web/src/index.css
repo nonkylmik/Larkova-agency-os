@@ -3,40 +3,45 @@
 
 /*
  * Larkova design tokens.
- * Deep navy / graphite surfaces, electric cyan primary, violet secondary.
+ * Deep indigo-black surfaces, electric violet primary, lavender accent,
+ * violet gradients and soft glows on primary actions and active states.
  * Token names follow shadcn/ui conventions so generated components fit in.
- * The product is dark-first; a light theme is out of scope for M0.
+ * The product is dark-first; a light theme is out of scope.
  */
 :root {
-  --background: #070b14;
-  --foreground: #e6edf7;
+  --background: #06061a;
+  --foreground: #ecebfa;
 
-  --surface: #0b111d;
-  --card: #0d1422;
-  --card-foreground: #e6edf7;
-  --popover: #0d1422;
-  --popover-foreground: #e6edf7;
+  --surface: #0a0a22;
+  --card: #0d0c28;
+  --card-foreground: #ecebfa;
+  --popover: #0f0e2c;
+  --popover-foreground: #ecebfa;
 
-  --primary: #22d3ee;
-  --primary-foreground: #03141a;
-  --secondary: #151e30;
-  --secondary-foreground: #d5deeb;
-  --accent: #8b5cf6;
+  /* Mid violet: used for text, icons, rings and tinted fills (AA on --background). */
+  --primary: #8b6cff;
+  --primary-foreground: #ffffff;
+  /* Gradient stops for filled primary surfaces (buttons, banners); white text passes AA. */
+  --primary-from: #7457ff;
+  --primary-to: #4f35e8;
+  --secondary: #17153a;
+  --secondary-foreground: #d9d6f5;
+  --accent: #a78bfa;
   --accent-foreground: #f5f3ff;
 
-  --muted: #121a2a;
-  --muted-foreground: #8592a8;
+  --muted: #131234;
+  --muted-foreground: #9b98c4;
 
   --success: #34d399;
   --warning: #fbbf24;
   --destructive: #f87171;
   --destructive-foreground: #1a0606;
 
-  --border: #1b2537;
-  --input: #1f2a3e;
-  --ring: #22d3ee;
+  --border: #211f4b;
+  --input: #29265a;
+  --ring: #8b6cff;
 
-  --radius: 0.75rem;
+  --radius: 0.875rem;
 }
 
 @theme inline {
@@ -49,6 +54,8 @@
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-from: var(--primary-from);
+  --color-primary-to: var(--primary-to);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);
@@ -81,8 +88,30 @@
   body {
     @apply bg-background text-foreground font-sans antialiased;
     font-feature-settings: "ss01", "cv11";
+    /* Soft violet glows at the top and bottom edges of the viewport. */
+    background-image:
+      radial-gradient(60rem 28rem at 85% -10%, rgb(99 70 255 / 0.10), transparent 70%),
+      radial-gradient(70rem 22rem at 20% 115%, rgb(109 74 255 / 0.16), transparent 70%);
+    background-attachment: fixed;
   }
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
   }
+}
+
+@utility bg-brand-gradient {
+  background-image: linear-gradient(135deg, var(--primary-from), var(--primary-to));
+}
+
+/* Large banner surface: violet sweep fading into the card colour. */
+@utility bg-brand-banner {
+  background-image:
+    radial-gradient(40rem 12rem at 0% 0%, rgb(139 108 255 / 0.35), transparent 70%),
+    linear-gradient(100deg, #3a22c9 0%, #2a1a8f 45%, #16124a 100%);
+}
+
+@utility shadow-glow {
+  box-shadow:
+    0 0 0 1px rgb(139 108 255 / 0.35),
+    0 8px 28px -8px rgb(116 87 255 / 0.55);
 }

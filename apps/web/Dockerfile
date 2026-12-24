@@ -8,7 +8,9 @@ WORKDIR /app
 RUN chown node:node /app
 USER node
 COPY --chown=node:node package.json package-lock.json ./
-RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm ci
+RUN --mount=type=cache,target=/home/node/.npm,uid=1000,gid=1000 npm ci \
+    && sha256sum package-lock.json > node_modules/.lock-sha256
 COPY --chown=node:node . .
 EXPOSE 5173
-CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+# Reinstalls dependencies when package-lock.json changed (see docker-entrypoint.sh).
+CMD ["sh", "./docker-entrypoint.sh"]

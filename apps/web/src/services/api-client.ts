@@ -1,4 +1,7 @@
+import createClient, { type Middleware } from "openapi-fetch";
+
 import { config } from "@/app/config";
+import type { paths } from "@/generated/api";
 import type { ApiErrorEnvelope } from "@/types/api";
 
 /** An error returned by, or while trying to reach, the Larkova API. */
@@ -20,11 +23,39 @@ export class ApiError extends Error {
   }
 }
 
-export interface RequestOptions {
-  signal?: AbortSignal;
-  /** Non-2xx statuses whose body is a valid response rather than an error (e.g. 503 readiness). */
-  acceptStatuses?: readonly number[];
+// --- CSRF (ADR-004) ------------------------------------------------------------
+// The token lives in memory only. It is set from session responses and refreshed
+// from the X-CSRF-Token header the API sends when it rotates a session.
+
+const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+let csrfToken: string | null = null;
+
+export function setCsrfToken(token: string | null): void {
+  csrfToken = token;
 }
+
+const csrfMiddleware: Middleware = {
+  onRequest({ request }) {
+    if (csrfToken && UNSAFE_METHODS.has(request.method)) {
+      request.headers.set("X-CSRF-Token", csrfToken);
+    }
+    return request;
+  },
+  onResponse({ response }) {
+    const rotated = response.headers.get("X-CSRF-Token");
+    if (rotated) csrfToken = rotated;
+    return response;
+  },
+};
+
+/** Typed client generated from the OpenAPI contract (ADR-007). Paths include /api/v1. */
+export const api = createClient<paths>({
+  baseUrl: config.apiOrigin,
+  credentials: "same-origin",
+  // Resolve fetch per call (not at import) so it can be replaced in tests.
+  fetch: (request: Request) => globalThis.fetch(request),
+});
+api.use(csrfMiddleware);
 
 function isErrorEnvelope(body: unknown): body is ApiErrorEnvelope {
   if (typeof body !== "object" || body === null || !("error" in body)) return false;
@@ -32,43 +63,40 @@ function isErrorEnvelope(body: unknown): body is ApiErrorEnvelope {
   return typeof error === "object" && error !== null && "code" in error && "message" in error;
 }
 
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text();
-  if (!text) return undefined;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
+interface FetchResult<T> {
+  data?: T;
+  error?: unknown;
+  response: Response;
 }
 
-export async function apiGet<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { signal, acceptStatuses = [] } = options;
+export interface CallOptions {
+  /** Non-2xx statuses whose body is a valid response rather than an error (e.g. 503 readiness). */
+  acceptStatuses?: readonly number[];
+}
 
-  let response: Response;
+/** Await an openapi-fetch call and return its data, or throw an ApiError. */
+export async function call<T>(request: Promise<FetchResult<T>>, options: CallOptions = {}): Promise<T> {
+  let result: FetchResult<T>;
   try {
-    response = await fetch(`${config.apiBaseUrl}${path}`, {
-      method: "GET",
-      headers: { Accept: "application/json" },
-      signal,
-    });
+    result = await request;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError(0, "network_error", "The Larkova API could not be reached.");
   }
+  const { data, error, response } = result;
 
-  const body = await readJson(response);
-
-  if (!response.ok && !acceptStatuses.includes(response.status)) {
-    if (isErrorEnvelope(body)) {
-      const { code, message, request_id } = body.error;
-      throw new ApiError(response.status, code, message, request_id);
+  if (response.ok) {
+    if (data === undefined && response.status !== 204) {
+      throw new ApiError(response.status, "invalid_response", "The API returned an unreadable response.");
     }
-    throw new ApiError(response.status, "http_error", `Request failed with status ${response.status}.`);
+    return data as T;
   }
-
-  if (body === undefined) {
-    throw new ApiError(response.status, "invalid_response", "The API returned an unreadable response.");
+  if (options.acceptStatuses?.includes(response.status) && error !== undefined && !isErrorEnvelope(error)) {
+    return error as T;
   }
-  return body as T;
+  if (isErrorEnvelope(error)) {
+    const { code, message, request_id } = error.error;
+    throw new ApiError(response.status, code, message, request_id);
+  }
+  throw new ApiError(response.status, "http_error", `Request failed with status ${response.status}.`);
 }

@@ -16,9 +16,16 @@ concurrency:
 # Third-party actions are pinned to commit SHAs; the comment shows the version.
 jobs:
   backend:
-    name: Backend (ruff, migrations, pytest)
+    name: Backend (ruff, migrations, pytest) - CPython ${{ matrix.python }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # Exact CPython patch versions (uv-managed; the newest uv 0.12.9 provides). The Docker image
+    # runs 3.13.18; see infrastructure/README.md, "Python image pin". 3.12 is tested because
+    # pyproject.toml declares requires-python >= 3.12.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.13.15", "3.12.14"]
     defaults:
       run:
         working-directory: apps/api
@@ -33,26 +40,56 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U larkova_ci -d larkova_ci"
           --health-interval 5s --health-timeout 5s --health-retries 10
-      redis:
-        image: redis:8-alpine
-        ports: ["6379:6379"]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s --health-timeout 3s --health-retries 10
+      # Redis is not a service container: it needs the repository's ACL start script, so it
+      # is started in a dedicated step after checkout (S1-D5).
     env:
       APP_ENV: test
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: "5432"
       POSTGRES_DB: larkova_ci
+      # Bootstrap admin (service-container superuser): role bootstrap and test fixtures only.
       POSTGRES_USER: larkova_ci
       POSTGRES_PASSWORD: ci_only_not_a_secret
+      POSTGRES_MIGRATOR_PASSWORD: ci_migrator_only_not_a_secret
+      POSTGRES_APP_PASSWORD: ci_app_only_not_a_secret
+      SESSION_COOKIE_SECURE: "false"
       REDIS_URL: redis://127.0.0.1:6379/0
       LARKOVA_INTEGRATION_TESTS: "1"
+      # Checked inside the pytest process (tests/conftest.py): implementation, exact version,
+      # GIL status and the uv-synced virtual environment. A mismatch fails before any test runs.
+      LARKOVA_EXPECTED_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Start Redis with ACL users (ADR-008 D13, S1-D5)
+        working-directory: .
+        run: |
+          # Throwaway passwords for this run only: generated here, never printed.
+          secrets_dir="$RUNNER_TEMP/larkova-secrets"
+          mkdir -p "$secrets_dir"
+          (umask 077 && for name in redis_ratelimit_password redis_broker_password; do
+            openssl rand -hex 32 | tr -d '\r\n' > "$secrets_dir/$name"
+          done)
+          # Same pinned image reference as docker-compose.yml (see infrastructure/README.md).
+          docker run -d --name larkova-redis -p 127.0.0.1:6379:6379 \
+            -v "$secrets_dir:/run/secrets:ro" \
+            -v "$GITHUB_WORKSPACE/infrastructure/docker/redis:/usr/local/etc/larkova-redis:ro" \
+            --tmpfs /run/redis-acl \
+            --entrypoint sh redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3 /usr/local/etc/larkova-redis/start-redis.sh
+          healthy() {
+            docker exec larkova-redis sh -c \
+              "tr -d '\r\n' < /run/secrets/redis_ratelimit_password | redis-cli --user ratelimit --askpass ping | grep -qx PONG"
+          }
+          for _ in $(seq 1 30); do healthy && break; sleep 1; done
+          healthy || { docker logs larkova-redis; exit 1; }
+          {
+            echo "REDIS_USERNAME=ratelimit"
+            echo "REDIS_RATELIMIT_PASSWORD_FILE=$secrets_dir/redis_ratelimit_password"
+            echo "TASK_BROKER_PASSWORD_FILE=$secrets_dir/redis_broker_password"
+          } >> "$GITHUB_ENV"
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: "0.12.9"
+          python-version: ${{ matrix.python }}
           enable-cache: true
           cache-dependency-glob: apps/api/uv.lock
       - name: Install dependencies
@@ -61,11 +98,17 @@ jobs:
         run: uv run ruff check .
       - name: Ruff format check
         run: uv run ruff format --check .
+      - name: Bootstrap database roles (ADR-006)
+        run: uv run python -m app.database.bootstrap
       - name: Migrations apply and reverse cleanly
         run: |
           uv run alembic upgrade head
           uv run alembic downgrade base
           uv run alembic upgrade head
+      - name: Models match migrations
+        run: uv run alembic check
+      - name: OpenAPI contract matches backend (ADR-007)
+        run: uv run python -m app.openapi --check
       - name: Pytest (unit + integration)
         run: uv run pytest
 
@@ -85,6 +128,10 @@ jobs:
           cache-dependency-path: apps/web/package-lock.json
       - name: Install dependencies
         run: npm ci
+      - name: Generated API types match the committed contract (ADR-007)
+        run: |
+          npm run generate:api
+          git diff --exit-code -- src/generated
       - name: ESLint
         run: npm run lint
       - name: TypeScript type check

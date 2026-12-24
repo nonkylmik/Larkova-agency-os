@@ -12,7 +12,7 @@ describe("dashboard", () => {
     mockApi(healthyApi);
     renderApp();
 
-    expect(screen.getByLabelText("Loading system status")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Loading system status")).toBeInTheDocument();
 
     const card = await screen.findByRole("region", { name: "System status" });
     expect(await within(card).findByLabelText("Database: ok")).toBeVisible();
@@ -27,7 +27,10 @@ describe("dashboard", () => {
       ...healthyApi,
       "/api/v1/health/ready": {
         status: 503,
-        body: { status: "not_ready", checks: { database: "unavailable", redis: "ok" } },
+        body: {
+          status: "not_ready",
+          checks: { database: "unavailable", database_security: "ok", redis: "ok" },
+        },
       },
     });
     renderApp();
@@ -41,13 +44,15 @@ describe("dashboard", () => {
   it("shows an error state with retry when the API is unreachable", async () => {
     const user = userEvent.setup();
     const fetchMock = mockApi({
+      ...healthyApi,
       "/api/v1/health": "network-error",
       "/api/v1/health/ready": "network-error",
       "/api/v1/system/info": "network-error",
     });
     renderApp();
 
-    const alert = await screen.findByRole("alert");
+    const card = await screen.findByRole("region", { name: "System status" });
+    const alert = await within(card).findByRole("alert");
     expect(within(alert).getByText("Status unavailable")).toBeVisible();
     expect(within(alert).getByText(/could not reach the Larkova API/)).toBeVisible();
     expect(topbarStatus()).toHaveTextContent("API unreachable");
@@ -64,13 +69,35 @@ describe("dashboard", () => {
     for (const [title, milestone] of [
       ["Workforce overview", "M3"],
       ["Task overview", "M2"],
-      ["Client overview", "M1"],
       ["Usage & cost", "M2"],
-      ["Recent activity", "M1"],
     ] as const) {
-      const panel = screen.getByRole("region", { name: title });
+      const panel = await screen.findByRole("region", { name: title });
       expect(within(panel).getByText(`Planned · ${milestone}`)).toBeVisible();
       expect(within(panel).queryByText(/\d/, { selector: "dd" })).not.toBeInTheDocument();
     }
+  });
+});
+
+describe("recent activity", () => {
+  it("shows readable audit entries with the acting member's name", async () => {
+    mockApi({
+      ...healthyApi,
+      "GET /api/v1/members": {
+        status: 200,
+        body: [{ user_id: "u-1", email: "olivia@example.com", display_name: "Olivia Owner", role: "owner",
+                 user_status: "active", activated: true }],
+      },
+      "GET /api/v1/audit-logs": {
+        status: 200,
+        body: [{ id: "a1", occurred_at: "2026-11-11T02:00:00Z", actor_kind: "user", actor_id: "u-1",
+                 on_behalf_of_user_id: null, action: "brand_profile.update", resource: null, target_id: null,
+                 client_id: null, outcome: "success", access_basis: "owner", request_id: "r", metadata: {} }],
+      },
+    });
+    renderApp();
+
+    const list = await screen.findByRole("list", { name: "Activity list" });
+    expect(within(list).getByText("Brand profile updated")).toBeVisible();
+    expect(await within(list).findByText("Olivia Owner · via owner")).toBeVisible();
   });
 });

@@ -36,7 +36,24 @@ prospects, and anything that incurs cost.
 
 ## Current milestone
 
-**M0: Project foundation.** See [docs/ROADMAP.md](docs/ROADMAP.md) for the sequence and exit criteria.
+**M1: Authentication, RBAC and client management** is **accepted and completed** (owner
+acceptance 2026-11-11; accepted implementation commit `5ed42ad` on `feature/m1-identity-access`,
+not yet merged to `main`). The conditions carried forward from M1 remain binding; see
+[docs/ROADMAP.md](docs/ROADMAP.md#m1-acceptance-2026-11-11).
+
+**M2a: Task system and execution records (no AI)**: planning complete; design accepted
+(ADR-005 Amendment 2, ADR-006 Amendment 3, ADR-009; ADR-008 conditionally accepted pending evidence
+C1–C5); Stage 1 execution plan approved. Decisions:
+[docs/decisions/M2A-DECISION-REGISTER.md](docs/decisions/M2A-DECISION-REGISTER.md).
+
+**Implementation is authorized one commit at a time.** Each Stage 1 commit (1.0, 1a–1d, the
+Stage 1e commits 1e.0, 1e.1, 1e.2 and 1e.3, then 1f) and every later M2a stage needs the owner's
+explicit authorization *for that commit*; Stage 1e is split into the documentation commit 1e.0 and
+three implementation commits (1e.1 in-process runtime, 1e.2 process lifecycle, 1e.3 deployment),
+each authorized separately (S1e-D13). After each commit,
+stop and report for review before doing anything else. Approval of a design, a plan or a previous
+commit never authorizes the next one. See [docs/ROADMAP.md](docs/ROADMAP.md) for the sequence and
+exit criteria.
 
 **Sequencing rule:** no AI agent runtime or AI employee is built before identity/permissions
 and client context (M1) and the task system with execution records (M2a) exist.
@@ -82,13 +99,16 @@ docker compose down               # stop (add -v to also delete the database vol
 uv sync
 uv run ruff check . && uv run ruff format --check .
 uv run pytest                                          # unit tests
-LARKOVA_INTEGRATION_TESTS=1 uv run pytest              # + integration (needs postgres & redis)
-docker compose exec -e LARKOVA_INTEGRATION_TESTS=1 api pytest   # same, inside the container
+LARKOVA_INTEGRATION_TESTS=1 uv run pytest              # + integration (uses <POSTGRES_DB>_test)
+docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -e TASK_BROKER_HOST=redis -e TASK_BROKER_PASSWORD_FILE=/run/secrets/redis_broker_password -v ./secrets:/run/secrets:ro migrate pytest   # inside a container
+uv run python -m app.database.bootstrap                # create/refresh DB roles (admin creds)
+uv run python -m app.openapi                           # re-export docs/api/openapi.json
 uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "describe change"
 
 # Frontend (apps/web)
 npm ci
+npm run generate:api                                   # regenerate types from the contract
 npm run lint && npm run typecheck && npm test && npm run build
 
 # Everything

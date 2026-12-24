@@ -18,7 +18,7 @@ flowchart LR
         Modules["Domain modules<br/>auth · clients · tasks · campaigns · …"]
         AI["AI layer (planned)<br/>runtime · orchestrator · providers · tools"]
     end
-    Worker["Worker process (planned)<br/>same codebase"]
+    Worker["Worker process (planned, M2a)<br/>same codebase"]
     PG[("PostgreSQL<br/>system of record")]
     Redis[("Redis<br/>cache · queue")]
     Ext["External services (planned)<br/>LLM providers · ad platforms"]
@@ -92,24 +92,38 @@ Implemented endpoints are listed in [docs/api/README.md](../api/README.md).
   Full tenant management is **not** built in M0. See [DATA_ARCHITECTURE.md](DATA_ARCHITECTURE.md).
 - Primary keys: UUIDs (planned convention), so IDs are not enumerable across clients.
 
-## 5. Background worker architecture (planned, M2a)
+## 5. Background worker architecture (planned, M2a; design accepted)
 
-Long-running work, including every AI agent run, executes outside the HTTP request cycle:
+Design accepted in [ADR-008](../decisions/ADR-008-TASK-QUEUE-AND-WORKER.md) (queue and worker;
+conditionally accepted pending its evidence C1–C5) and
+[ADR-009](../decisions/ADR-009-TASKS-EXECUTION-RECORDS-AND-USAGE-LEDGER.md) (tasks, guarantees,
+execution records, usage ledger); database roles and RLS in
+[ADR-006 Amendment 3](../decisions/ADR-006-CLIENT-DATA-ISOLATION.md). **Not yet implemented.**
 
-1. The API validates a request, creates a `task` row (state `queued`) and enqueues a job
-   referencing the task ID in Redis.
-2. A worker process (same codebase, `app/workers`, different entrypoint) picks up the job,
-   loads the task from PostgreSQL, transitions it to `running` and executes it.
-3. Every state transition is written as a `task_event`. Results and errors are persisted.
-4. The UI observes progress by polling (initially) or a push channel (later).
+Long-running work executes outside the HTTP request cycle:
 
-Design rules:
-- PostgreSQL holds task truth; the Redis job is only a pointer. A lost Redis job can be
-  re-enqueued from the database.
-- Jobs are idempotent and carry an idempotency key.
-- Retries are bounded with backoff; permanent failures are recorded, never swallowed.
+1. The API validates a request, creates a `tasks` row (state `queued`) and, after commit, sends a
+   Redis message that carries **identifiers only** and grants no authority.
+2. A worker process (same codebase, `app/workers`, entry point `python -m app.workers.main`,
+   ADR-008 Amendment 1)
+   receives it, loads the task under RLS as the task's creator, re-checks the creator's current
+   authority, claims it with a database lease, and executes it.
+3. Every state transition is written as a `task_event`; each attempt is a `task_executions` row;
+   measured usage goes to `usage_entries`.
+4. A separate scheduler process (database identity `larkova_scheduler`) re-dispatches due tasks and
+   recovers expired leases through two narrow `dispatch` functions.
+5. The UI observes progress by polling.
 
-The queue library (e.g. arq, Dramatiq, Celery) is an open decision for an ADR in M2a.
+Design rules (normative text in ADR-008 and ADR-009):
+- **PostgreSQL holds task truth and owns recovery.** Redis is transport only; a lost, duplicated or
+  stale message cannot cause an unauthorized or duplicate committed outcome.
+- Delivery is at least once; handlers are **not** executed exactly once; at most one valid lease
+  holder and at most one committed successful outcome per task; stale workers commit nothing.
+- Retries are owned by the database (bounded, with backoff); permanent failures are recorded, never
+  swallowed.
+- Queue library: **Dramatiq 2.2.1** with Redis (exact pin; licence decision D2), namespace
+  `larkova-tasks`, maintenance disabled, Redis ACL users as the security boundary, credentials from
+  secret files.
 
 ## 6. Future AI orchestration (planned, M2b–M3)
 
@@ -153,7 +167,7 @@ See [ADR-002](../decisions/ADR-002-INFRASTRUCTURE.md).
 | Environment | Where | Composition |
 | --- | --- | --- |
 | Local development | Developer machine, Docker Desktop | `docker compose`: web (Vite dev server), api (uvicorn --reload), migrate (one-shot), postgres, redis |
-| CI | GitHub Actions | Lint, type-check, tests (with PostgreSQL and Redis service containers), build, scans |
+| CI | GitHub Actions | Lint, type-check, tests (PostgreSQL service container; Redis with ACL users started in a dedicated step), build, scans |
 | Production (planned, M7) | Cloud provider (ADR pending) | Containerised api + worker, static web bundle behind CDN, managed PostgreSQL and Redis, secrets manager |
 
 The same container images and the same environment-variable contract are used everywhere;

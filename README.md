@@ -8,11 +8,13 @@ AI employees (research, strategy, creative, content, advertising, analytics and 
 do the agency's work under human supervision, across multiple clients, from one
 central dashboard.
 
-> **Current status: Milestone M0 (project foundation).** What exists today is the
-> platform skeleton: a running API with health checks, database and cache connectivity,
-> migrations, a dashboard shell, Docker environment, CI, and architecture documentation.
-> **No AI agents, client management, campaigns or integrations exist yet.** The dashboard
-> labels every unbuilt area as a placeholder. See the [roadmap](docs/ROADMAP.md).
+> **Current status: Milestone M1 (authentication, RBAC and client management) accepted on
+> 2026-11-11; the next milestone (M2a) is not yet authorized.** Implemented:
+> sign-in with server-side sessions, one-time setup links, organization members and roles,
+> clients with brand profiles and per-client access grants, an append-only audit log, and client
+> data isolation enforced by PostgreSQL row-level security as well as the API.
+> **No AI agents, task system, campaigns or integrations exist yet**; the dashboard labels every
+> unbuilt area as a placeholder. See the [roadmap](docs/ROADMAP.md).
 
 ## Vision
 
@@ -25,9 +27,9 @@ central dashboard.
 
 | Layer | Technology |
 | --- | --- |
-| Frontend | React 19, TypeScript 6, Vite 8, Tailwind CSS 4, shadcn/ui pattern, React Router 8, TanStack Query 5, Vitest 5, ESLint 10 |
-| Backend | Python 3.13 (≥ 3.12 supported), FastAPI, Pydantic v2, SQLAlchemy 2.1 (async, asyncpg), Alembic, Pytest, Ruff, uv |
-| Data | PostgreSQL 18, Redis 8 |
+| Frontend | React 19, TypeScript 5.9, Vite 8, Tailwind CSS 4, shadcn/ui pattern, React Router 8, TanStack Query 5, openapi-fetch + generated types, Vitest 5, ESLint 10 |
+| Backend | Python 3.13 (≥ 3.12 supported), FastAPI, Pydantic v2, SQLAlchemy 2.1 (async, asyncpg), Alembic, Argon2id (argon2-cffi), Pytest, Ruff, uv |
+| Data | PostgreSQL 18 with forced row-level security, Redis 8 (rate limiting) |
 | Infrastructure | Docker, Docker Compose, GitHub Actions |
 
 ## Repository architecture
@@ -65,14 +67,35 @@ cp .env.example .env
 `.env` is git-ignored. The defaults are **development-only** values; see
 [Environment configuration](#environment-configuration).
 
+Redis passwords are never in `.env`: create the two local secret files
+`secrets/redis_ratelimit_password` and `secrets/redis_broker_password` as described in
+[secrets/README.md](secrets/README.md) (git-ignored). Redis runs with access-control users only
+(`ratelimit`, `broker`; the default user is disabled), and Redis and the API refuse to start
+without them.
+
 ## Docker startup
 
 ```bash
 docker compose up --build -d --wait
 ```
 
-This starts PostgreSQL and Redis, runs migrations once (`migrate` service), then starts the
-API and the web app. `--wait` returns when every service is healthy.
+This starts PostgreSQL and Redis, creates the database roles and runs migrations once
+(`migrate` service), then starts the API (connected as the least-privileged `larkova_app` role)
+and the web app. `--wait` returns when every service is healthy.
+
+### First run: create the owner account
+
+```bash
+docker compose exec api python -m app.cli bootstrap-owner \
+  --org-name "Larkova" --email you@example.com --display-name "Your Name"
+```
+
+Open the printed one-time link (valid 24 hours, single use), choose your password, and you are
+signed in at http://127.0.0.1:5173. Details: [docs/security](docs/security/README.md).
+
+> Upgrading from an M0 checkout? Run `docker compose up --build -d --wait` once; the `migrate`
+> service creates the new roles on your existing volume. Add the new variables from
+> `.env.example` to your `.env` first.
 
 | Service | URL | Notes |
 | --- | --- | --- |
@@ -119,8 +142,18 @@ API and web app read the repository-root `.env`. Every variable is documented in
 | `APP_ENV` | `development`, `test`, `staging` or `production` (production disables API docs) |
 | `LOG_LEVEL`, `LOG_FORMAT` | Logging verbosity; `console` or `json` output |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call the API directly |
-| `POSTGRES_HOST/PORT/DB/USER/PASSWORD` | Database connection (also initialises the postgres container) |
-| `REDIS_URL` | Redis connection |
+| `POSTGRES_HOST/PORT/DB` | Database location |
+| `POSTGRES_USER/PASSWORD` | Bootstrap administrator: creates roles; used by the `migrate` container and test fixtures only |
+| `POSTGRES_MIGRATOR_PASSWORD` | `larkova_migrator` (owns the schema, runs Alembic) |
+| `POSTGRES_APP_PASSWORD` | `larkova_app`: the only credential the API receives |
+| `APP_ALLOWED_ORIGINS` | Origins allowed to send state-changing requests (CSRF Origin check) |
+| `APP_PUBLIC_URL` | Web app URL used to build setup links |
+| `SESSION_COOKIE_SECURE` | Must be `true` outside development/test (`false` only for local HTTP) |
+| `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` | Session lifetimes (30 min / 12 h) |
+| `REDIS_URL` | Redis connection (never contains credentials) |
+| `REDIS_USERNAME`, `REDIS_RATELIMIT_PASSWORD_FILE` | Redis ACL user of the rate limiter and the **path** to its password file (see `secrets/README.md`) |
+| `TASK_BROKER_HOST`, `_PORT`, `_DB`, `_USERNAME`, `_PASSWORD_FILE` | Task broker (Dramatiq, Redis user `broker`); the password file is read only when a broker is created, never by the API |
+| `WORKER_THREADS`, `WORKER_STATEMENT_TIMEOUT_MS`, `WORKER_IDLE_IN_TRANSACTION_TIMEOUT_MS` | Worker runtime (no worker service yet): concurrent actors (pool = threads × 2) and the per-connection database limits applied to every worker connection, never to the shared role |
 | `READINESS_TIMEOUT_SECONDS` | Timeout for each dependency check |
 | `API_PORT`, `WEB_PORT`, `POSTGRES_HOST_PORT`, `REDIS_HOST_PORT` | Host port mappings for Compose |
 | `VITE_API_BASE_URL` | API base path used by the browser (exposed to the bundle; never put secrets in `VITE_*`) |
@@ -146,7 +179,9 @@ docker compose exec api alembic downgrade -1
 uv run alembic upgrade head
 ```
 
-M0 contains only an empty baseline revision (`0001`). Domain tables arrive in later milestones.
+Migrations run as `larkova_migrator`. Run `python -m app.database.bootstrap` (admin credentials)
+first on a new database. Revisions: `0001` baseline, `0002` identity/client/audit tables,
+`0003` bootstrap singleton, `0004` row-level security.
 
 ## Tests and checks
 
@@ -156,11 +191,13 @@ uv run ruff check .
 uv run ruff format --check .
 uv run pytest                                   # unit tests (integration tests skipped)
 LARKOVA_INTEGRATION_TESTS=1 uv run pytest       # unit + integration (needs postgres & redis)
+uv run python -m app.openapi --check             # API contract up to date
 
-# Backend inside Docker
-docker compose exec -e LARKOVA_INTEGRATION_TESTS=1 api pytest
+# Backend inside Docker (the secrets are mounted for this run only; `migrate` has none)
+docker compose run --rm -e LARKOVA_INTEGRATION_TESTS=1 -e TASK_BROKER_HOST=redis -e TASK_BROKER_PASSWORD_FILE=/run/secrets/redis_broker_password -v ./secrets:/run/secrets:ro migrate pytest
 
 # Frontend (from apps/web)
+npm run generate:api      # regenerate src/generated/api.ts from docs/api/openapi.json
 npm run lint
 npm run typecheck
 npm test
@@ -170,20 +207,19 @@ npm run build
 ./scripts/check.sh                 # add --integration with the stack running
 ```
 
+Integration tests always run against a separate `<POSTGRES_DB>_test` database (created,
+bootstrapped and migrated automatically) because they truncate tables.
+
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend checks
-against PostgreSQL and Redis service containers, the frontend checks, migration
+against a PostgreSQL service container and a Redis started with ACL users in a dedicated step
+(throwaway passwords generated per run), the frontend checks, migration
 reversibility, gitleaks secret scanning, `pip-audit`, `npm audit` (fails on high or
 critical) and Compose validation.
 
 ## API
 
-| Method | Path | Description |
-| --- | --- | --- |
-| GET | `/api/v1/health` | Liveness: the API process is running |
-| GET | `/api/v1/health/ready` | Readiness: PostgreSQL and Redis reachable (`503` if not) |
-| GET | `/api/v1/system/info` | Public name, version, API version, environment |
-
-See [docs/api/README.md](docs/api/README.md) for conventions and response formats.
+Contract: [docs/api/openapi.json](docs/api/openapi.json). Reference and conventions (sessions,
+CSRF, error codes, every endpoint): [docs/api/README.md](docs/api/README.md).
 
 ## Development workflow
 

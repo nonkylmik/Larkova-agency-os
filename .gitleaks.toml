@@ -7,7 +7,10 @@ useDefault = true
 description = "Documented development/test placeholder credentials"
 regexTarget = "line"
 regexes = [
-  '''larkova_dev_only_change_me''',
+  '''_dev_only_change_me''',
   '''ci_only_not_a_secret''',
+  '''ci_app_only_not_a_secret''',
+  '''ci_migrator_only_not_a_secret''',
+  '''test-only-[a-z-]*-not-a-secret''',
   '''unit-test-password-not-a-secret''',
 ]

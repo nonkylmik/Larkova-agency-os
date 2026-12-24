@@ -15,7 +15,7 @@ def test_unknown_route_returns_error_envelope(client: TestClient) -> None:
 
 
 def test_method_not_allowed_returns_error_envelope(client: TestClient) -> None:
-    response = client.post("/api/v1/health")
+    response = client.post("/api/v1/health", headers={"Origin": "http://127.0.0.1:5173"})
 
     assert response.status_code == 405
     assert response.json()["error"]["code"] == "method_not_allowed"

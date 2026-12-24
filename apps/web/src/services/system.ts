@@ -1,12 +1,11 @@
-import { apiGet } from "@/services/api-client";
-import type { HealthResponse, ReadinessResponse, SystemInfoResponse } from "@/types/api";
+import { api, call } from "@/services/api-client";
 
 export const systemService = {
-  getHealth: (signal?: AbortSignal) => apiGet<HealthResponse>("/health", { signal }),
+  getHealth: (signal?: AbortSignal) => call(api.GET("/api/v1/health", { signal })),
 
   /** 503 means "not ready" and still carries a valid readiness report. */
   getReadiness: (signal?: AbortSignal) =>
-    apiGet<ReadinessResponse>("/health/ready", { signal, acceptStatuses: [503] }),
+    call(api.GET("/api/v1/health/ready", { signal }), { acceptStatuses: [503] }),
 
-  getSystemInfo: (signal?: AbortSignal) => apiGet<SystemInfoResponse>("/system/info", { signal }),
+  getSystemInfo: (signal?: AbortSignal) => call(api.GET("/api/v1/system/info", { signal })),
 };

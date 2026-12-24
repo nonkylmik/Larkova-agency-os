@@ -4,10 +4,17 @@ import asyncio
 from contextlib import asynccontextmanager
 from typing import Any, cast
 
+import pytest
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.modules.system.service import ReadinessService, check_database, check_redis
+from app.modules.system import service as service_module
+from app.modules.system.service import (
+    ReadinessService,
+    check_database,
+    check_database_security,
+    check_redis,
+)
 
 
 class StubConnection:
@@ -79,6 +86,37 @@ def test_redis_falsy_ping_is_unavailable() -> None:
 
 def test_redis_timeout_is_unavailable() -> None:
     assert redis_status(StubRedis(delay=1), timeout=0.05) == "unavailable"
+
+
+@pytest.fixture(autouse=True)
+def _secure_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub engines cannot answer catalog queries; the security check is tested separately."""
+
+    async def no_problems(_engine: object) -> list[str]:
+        return []
+
+    monkeypatch.setattr(service_module, "verify_database_security", no_problems)
+
+
+def test_database_security_problems_make_check_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def problems(_engine: object) -> list[str]:
+        return ["connected role is a superuser"]
+
+    monkeypatch.setattr(service_module, "verify_database_security", problems)
+
+    status = asyncio.run(check_database_security(cast(AsyncEngine, StubEngine()), 1))
+    assert status == "unavailable"
+
+
+def test_service_not_ready_when_database_security_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def problems(_engine: object) -> list[str]:
+        return ["tenant table clients does not have forced row-level security"]
+
+    monkeypatch.setattr(service_module, "verify_database_security", problems)
+
+    result = asyncio.run(service(StubEngine(), StubRedis()).check())
+    assert result.status == "not_ready"
+    assert result.checks.database_security == "unavailable"
 
 
 def test_service_ready_only_when_all_ok() -> None:

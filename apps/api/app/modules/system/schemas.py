@@ -13,6 +13,8 @@ class HealthResponse(BaseModel):
 
 class DependencyChecks(BaseModel):
     database: CheckStatus
+    # The connected database role cannot bypass row-level security (ADR-006).
+    database_security: CheckStatus
     redis: CheckStatus
 
 

@@ -1,4 +1,4 @@
-import { Activity, Database, Layers, Server } from "lucide-react";
+import { Activity, Database, Layers, Server, ShieldCheck } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { ErrorState } from "@/components/ErrorState";
@@ -101,6 +101,12 @@ export function SystemStatusCard({ className }: { className?: string }) {
               name="Database"
               detail="PostgreSQL · system of record"
               status={readiness.data?.checks.database ?? "unavailable"}
+            />
+            <ServiceRow
+              icon={ShieldCheck}
+              name="Data isolation"
+              detail="Row-level security self-check"
+              status={readiness.data?.checks.database_security ?? "unavailable"}
             />
             <ServiceRow
               icon={Layers}

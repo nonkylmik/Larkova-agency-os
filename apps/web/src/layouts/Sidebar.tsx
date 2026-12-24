@@ -25,24 +25,21 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     onClick={onNavigate}
                     className={({ isActive }) =>
                       cn(
-                        "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                        "group relative flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors",
                         isActive
-                          ? "bg-primary/10 text-foreground"
-                          : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                          ? "border-primary/40 bg-gradient-to-r from-primary/30 to-primary/10 text-foreground shadow-[0_6px_24px_-10px_rgb(116_87_255/0.6)]"
+                          : "border-transparent text-muted-foreground hover:bg-secondary hover:text-foreground",
                       )
                     }
                   >
                     {({ isActive }) => (
                       <>
-                        {isActive && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary"
-                          />
-                        )}
                         <Icon
                           aria-hidden="true"
-                          className={cn("size-4", isActive ? "text-primary" : "text-muted-foreground")}
+                          className={cn(
+                            "size-4",
+                            isActive ? "text-foreground" : "text-muted-foreground group-hover:text-foreground",
+                          )}
                         />
                         {label}
                       </>
@@ -57,7 +54,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       <div className="border-t px-5 py-4">
         <p className="text-xs font-medium text-muted-foreground">Intelligent Growth. Engineered.</p>
-        <p className="mt-1 text-[11px] text-muted-foreground/60">Milestone M0 · Foundation</p>
+        <p className="mt-1 text-[11px] text-muted-foreground/60">Milestone M1 · Identity &amp; access</p>
       </div>
     </div>
   );

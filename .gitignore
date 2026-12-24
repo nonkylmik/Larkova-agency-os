@@ -4,6 +4,9 @@
 !.env.example
 *.pem
 *.key
+# Local secret files (S1-D12): everything in secrets/ except its README.
+secrets/*
+!secrets/README.md
 
 # --- Python ----------------------------------------------------------------
 __pycache__/

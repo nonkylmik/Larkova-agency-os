@@ -3,8 +3,10 @@
 #   cp .env.example .env
 #   docker compose up --build
 #
-# Credentials come exclusively from `.env` (git-ignored). Compose refuses to
-# start if a required variable is missing. All published ports bind to
+# PostgreSQL credentials come from `.env` (git-ignored); Redis passwords come only
+# from the secret files in `secrets/` (git-ignored, see secrets/README.md). Compose
+# refuses to start if a required variable is missing; Redis and the API refuse to
+# start if a secret file is missing or malformed. All published ports bind to
 # 127.0.0.1 so nothing is exposed to the local network.
 
 name: larkova
@@ -17,9 +19,17 @@ x-api-environment: &api-environment
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
   POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB must be set in .env}
-  POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+  # The API connects only as the least-privileged larkova_app role (ADR-006).
+  POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?POSTGRES_APP_PASSWORD must be set in .env}
   REDIS_URL: redis://redis:6379/0
+  # The rate limiter's Redis user; its password is a Compose secret file (S1-D3).
+  REDIS_USERNAME: ratelimit
+  REDIS_RATELIMIT_PASSWORD_FILE: /run/secrets/redis_ratelimit_password
+  APP_ALLOWED_ORIGINS: ${APP_ALLOWED_ORIGINS:-http://127.0.0.1:5173,http://localhost:5173}
+  APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://127.0.0.1:5173}
+  SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+  SESSION_IDLE_MINUTES: ${SESSION_IDLE_MINUTES:-30}
+  SESSION_ABSOLUTE_HOURS: ${SESSION_ABSOLUTE_HOURS:-12}
   READINESS_TIMEOUT_SECONDS: ${READINESS_TIMEOUT_SECONDS:-2.0}
   # Bind mounts from Windows/macOS hosts need polling for reliable hot reload.
   WATCHFILES_FORCE_POLLING: "true"
@@ -45,13 +55,29 @@ services:
     restart: unless-stopped
 
   redis:
-    image: redis:8-alpine
-    # Redis holds only reconstructible data (cache, job pointers): no persistence in dev.
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+    # Access-control users only; the default user is disabled (ADR-008, D13). The start
+    # script hashes the two secret files into an ACL file on a tmpfs and then runs
+    # redis-server without persistence (Redis holds only reconstructible data).
+    entrypoint: ["sh", "/usr/local/etc/larkova-redis/start-redis.sh"]
+    secrets:
+      - redis_ratelimit_password
+      - redis_broker_password
+    volumes:
+      - ./infrastructure/docker/redis:/usr/local/etc/larkova-redis:ro
+    tmpfs:
+      - /run/redis-acl
     ports:
       - "127.0.0.1:${REDIS_HOST_PORT:-6379}:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # Authenticates as `ratelimit`; the password is read from the secret file on stdin,
+      # never passed as an argument (line endings stripped, as the API and start script
+      # do). An unauthenticated PING would only return NOAUTH.
+      test:
+        - CMD-SHELL
+        - >-
+          tr -d '\r\n' < /run/secrets/redis_ratelimit_password
+          | redis-cli --user ratelimit --askpass ping | grep -qx PONG
       interval: 5s
       timeout: 3s
       retries: 10
@@ -62,8 +88,15 @@ services:
       context: ./apps/api
       target: dev
     image: larkova-api:dev
-    command: ["alembic", "upgrade", "head"]
-    environment: *api-environment
+    # One-shot tooling container: create/refresh database roles as the bootstrap
+    # admin, then apply migrations as larkova_migrator. Also usable for integration
+    # tests (`docker compose run --rm migrate pytest`), which need admin fixtures.
+    command: ["sh", "-c", "python -m app.database.bootstrap && alembic upgrade head"]
+    environment:
+      <<: *api-environment
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER must be set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in .env}
+      POSTGRES_MIGRATOR_PASSWORD: ${POSTGRES_MIGRATOR_PASSWORD:?POSTGRES_MIGRATOR_PASSWORD must be set in .env}
     volumes:
       - ./apps/api:/app
     depends_on:
@@ -77,6 +110,10 @@ services:
       context: ./apps/api
       target: dev
     environment: *api-environment
+    # The API receives only the rate limiter's credential; broker credentials arrive in
+    # Stage 3 (S1-D9).
+    secrets:
+      - redis_ratelimit_password
     volumes:
       - ./apps/api:/app
     ports:
@@ -128,3 +165,12 @@ services:
 
 volumes:
   postgres-data:
+
+# Local secret files, created by the owner (S1-D7) and git-ignored (S1-D12); see
+# secrets/README.md. If one is missing, Compose only warns (and Docker Desktop creates an
+# empty directory in its place); Redis's start script and the API then refuse to start.
+secrets:
+  redis_ratelimit_password:
+    file: ./secrets/redis_ratelimit_password
+  redis_broker_password:
+    file: ./secrets/redis_broker_password
