@@ -8,13 +8,31 @@ AI employees (research, strategy, creative, content, advertising, analytics and 
 do the agency's work under human supervision, across multiple clients, from one
 central dashboard.
 
-> **Current status: Milestone M1 (authentication, RBAC and client management) accepted on
-> 2026-11-11; the next milestone (M2a) is not yet authorized.** Implemented:
-> sign-in with server-side sessions, one-time setup links, organization members and roles,
-> clients with brand profiles and per-client access grants, an append-only audit log, and client
-> data isolation enforced by PostgreSQL row-level security as well as the API.
-> **No AI agents, task system, campaigns or integrations exist yet**; the dashboard labels every
+> **Current status: in active development.** Milestone M1 (authentication, RBAC and client
+> management) was accepted on 2026-11-11, and work on M2a (the task system) is under way.
+>
+> **Implemented (M1):** sign-in with server-side sessions, one-time setup links, organization
+> members and roles, clients with brand profiles and per-client access grants, an append-only
+> audit log, and client data isolation enforced by PostgreSQL row-level security as well as the
+> API. The dashboard has since been redesigned in black and orange.
+>
+> **In progress (M2a):** the worker foundation is in the codebase: restricted Redis users, the
+> task broker, the worker runtime and task timeouts. The worker service and the task system
+> itself are not finished.
+>
+> **Not available yet:** AI agents, campaigns and integrations. The dashboard labels every
 > unbuilt area as a placeholder. See the [roadmap](docs/ROADMAP.md).
+
+## Coming next
+
+The next big update is in active development. None of this is available yet:
+
+- **AI agents:** specialised agents working across clients, under human supervision.
+- **Chats:** conversations built into the platform.
+- **New plan system:** a new way to handle plans in Larkova.
+- **UI fixes and more:** interface improvements across the dashboard.
+- **A secret update to the core:** still under wraps. The ambition is to change a big part of how
+  marketing is done with today's SaaS providers.
 
 ## Vision
 
