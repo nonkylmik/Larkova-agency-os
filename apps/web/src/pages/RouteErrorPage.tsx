@@ -18,7 +18,7 @@ export function RouteErrorPage() {
         <h1 className="text-xl font-semibold tracking-tight">Unexpected error</h1>
         <p className="text-sm text-muted-foreground">{message}</p>
         <a href="/dashboard" className="text-sm font-medium text-primary hover:underline">
-          Reload the dashboard
+          Reload the overview
         </a>
       </div>
     </div>

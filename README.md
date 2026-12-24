@@ -1,6 +1,6 @@
 # Larkova Agency OS
 
-**Intelligent Growth. Engineered.**
+**Intelligence behind every campaign.**
 
 Larkova is an AI-native advertising and marketing agency. **Larkova Agency OS** is the
 proprietary platform it runs on: a multi-agent operating system in which specialised

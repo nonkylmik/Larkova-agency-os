@@ -67,8 +67,8 @@ describe("dashboard", () => {
     renderApp();
 
     for (const [title, milestone] of [
-      ["Workforce overview", "M3"],
-      ["Task overview", "M2"],
+      ["AI Employees", "M3"],
+      ["Tasks & approvals", "M2"],
       ["Usage & cost", "M2"],
     ] as const) {
       const panel = await screen.findByRole("region", { name: title });

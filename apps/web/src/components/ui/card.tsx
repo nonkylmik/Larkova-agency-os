@@ -2,11 +2,17 @@ import type { ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
-export function Card({ className, ...props }: ComponentProps<"section">) {
+/** `highlight` lights the panel's top edge. Use it on at most one panel per screen. */
+export function Card({
+  className,
+  highlight = false,
+  ...props
+}: ComponentProps<"section"> & { highlight?: boolean }) {
   return (
     <section
       className={cn(
-        "flex flex-col rounded-xl border bg-card/90 text-card-foreground shadow-[0_1px_0_0_rgb(255_255_255/0.04)_inset,0_12px_40px_-24px_rgb(91_61_245/0.45)] backdrop-blur-sm",
+        "flex flex-col rounded-xl border bg-card text-card-foreground",
+        highlight && "panel-highlight",
         className,
       )}
       {...props}

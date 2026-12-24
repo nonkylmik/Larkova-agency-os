@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 import { Link } from "react-router";
 
 import { ErrorState } from "@/components/ErrorState";
+import { IconTile } from "@/components/IconTile";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -80,10 +81,8 @@ export function ClientsPage() {
               {clients.data.map((client) => (
                 <li key={client.id}>
                   <Link to={`/clients/${client.id}`}
-                        className="flex items-center gap-3 rounded-md px-2 py-3 hover:bg-secondary">
-                    <span className="grid size-8 place-items-center rounded-lg border bg-surface text-muted-foreground">
-                      <Building2 className="size-4" aria-hidden="true" />
-                    </span>
+                        className="relative flex items-center gap-3 rounded-md px-3 py-3 transition-colors hover:edge-rail hover:bg-secondary">
+                    <IconTile icon={Building2} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{client.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">

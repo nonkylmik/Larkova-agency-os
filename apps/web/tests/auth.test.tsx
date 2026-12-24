@@ -62,6 +62,37 @@ describe("authentication guard", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password.");
     expect(screen.getByLabelText("Password")).toHaveValue("");
   });
+
+  it.each([
+    {
+      failure: "a 502 from the proxy",
+      response: { status: 502 },
+      message: "Sign-in is temporarily unavailable. Try again shortly.",
+    },
+    {
+      failure: "a 503 from the API",
+      response: { status: 503, body: errorBody("service_unavailable", "Sign-in is temporarily unavailable.") },
+      message: "Sign-in is temporarily unavailable. Try again shortly.",
+    },
+    {
+      failure: "a dropped connection",
+      response: "network-error" as const,
+      message: "The Larkova API could not be reached.",
+    },
+  ])("does not blame the credentials for $failure", async ({ response, message }) => {
+    const user = userEvent.setup();
+    mockApi({ ...healthyApi, ...signedOut, "POST /api/v1/auth/login": response });
+    renderApp("/login");
+
+    await user.type(await screen.findByLabelText("Email"), "owner@example.com");
+    await user.type(screen.getByLabelText("Password"), PASSWORD);
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(alert).not.toHaveTextContent("Invalid email or password.");
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+  });
 });
 
 describe("CSRF protection", () => {

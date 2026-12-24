@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useSession, useSetSession } from "@/hooks/use-session";
 import { useOverallStatus, useSystemInfo, type OverallStatus } from "@/hooks/use-system";
+import { QuickSearch } from "@/layouts/QuickSearch";
 import { authService } from "@/services/auth";
 
 const statusDisplay: Record<OverallStatus, { tone: StatusTone; label: string; short: string }> = {
@@ -43,7 +44,7 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
   };
 
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b bg-background/85 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b bg-surface px-4 sm:px-6">
       <Button
         variant="ghost"
         size="icon"
@@ -54,20 +55,25 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
         <Menu aria-hidden="true" />
       </Button>
 
-      <p className="truncate text-sm font-medium text-muted-foreground">
-        <span className="hidden sm:inline">Larkova Agency OS / </span>
-        <span className="text-foreground">{title}</span>
+      <p className="flex min-w-0 items-center gap-2.5 text-sm font-medium text-muted-foreground">
+        <span className="hidden max-w-48 truncate lg:inline">{session?.organization?.name ?? "Larkova"}</span>
+        <span className="hidden text-faint lg:inline" aria-hidden="true">
+          /
+        </span>
+        <span className="size-1.5 shrink-0 rounded-full bg-primary shadow-glow-soft" aria-hidden="true" />
+        <span className="truncate text-foreground">{title}</span>
       </p>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
+        <QuickSearch />
         {environment && environment !== "production" && (
-          <Badge variant="accent" className="hidden capitalize sm:inline-flex">
+          <Badge variant="outline" className="hidden capitalize xl:inline-flex">
             {environment}
           </Badge>
         )}
         <span
           role="status"
-          className="inline-flex items-center gap-2 rounded-full border bg-surface px-3 py-1 text-xs font-medium"
+          className="inline-flex items-center gap-2 rounded-md border bg-card px-2.5 py-1.5 text-xs font-medium"
         >
           <StatusDot tone={status.tone} />
           <span className="sm:hidden" aria-hidden="true">
@@ -76,7 +82,7 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
           <span className="sr-only sm:not-sr-only">{status.label}</span>
         </span>
         {session && (
-          <div className="ml-1 flex items-center gap-2 border-l pl-3">
+          <div className="flex items-center gap-2 border-l pl-2 sm:ml-1 sm:pl-3">
             <span className="hidden text-right leading-tight md:block">
               <span className="block text-xs font-medium">{session.user.display_name}</span>
               <span className="block text-[11px] text-muted-foreground capitalize">
@@ -85,7 +91,7 @@ export function Topbar({ onOpenMenu }: { onOpenMenu: () => void }) {
             </span>
             <span
               aria-hidden="true"
-              className="grid size-9 place-items-center rounded-full border border-primary/40 bg-secondary text-xs font-semibold tracking-wide shadow-[0_0_16px_-4px_rgb(139_108_255/0.6)]"
+              className="hidden size-9 place-items-center rounded-full border border-primary/60 bg-secondary text-xs font-semibold sm:grid"
             >
               {initials(session.user.display_name)}
             </span>

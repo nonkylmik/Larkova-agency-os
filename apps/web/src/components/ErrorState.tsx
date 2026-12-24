@@ -20,7 +20,7 @@ export function ErrorState({
         <AlertTriangle className="size-4" aria-hidden="true" />
         {title}
       </div>
-      <p className="text-sm text-muted-foreground">{message}</p>
+      <p className="text-sm text-foreground">{message}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
           <RotateCw aria-hidden="true" />

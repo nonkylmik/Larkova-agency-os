@@ -3,45 +3,57 @@
 
 /*
  * Larkova design tokens.
- * Deep indigo-black surfaces, electric violet primary, lavender accent,
- * violet gradients and soft glows on primary actions and active states.
+ * Black page, charcoal surfaces, and orange used as a light source.
  * Token names follow shadcn/ui conventions so generated components fit in.
  * The product is dark-first; a light theme is out of scope.
+ *
+ * Glow means "active", "primary" or "Larkova"; everything else stays unlit.
+ * Every glow value lives here. Components use the utilities below and never define
+ * their own orange shadows or gradients.
  */
 :root {
-  --background: #06061a;
-  --foreground: #ecebfa;
+  --background: #090909;
+  --foreground: #f5f5f5;
 
-  --surface: #0a0a22;
-  --card: #0d0c28;
-  --card-foreground: #ecebfa;
-  --popover: #0f0e2c;
-  --popover-foreground: #ecebfa;
+  --surface: #111111;
+  --card: #171717;
+  --card-foreground: #f5f5f5;
+  --popover: #1e1e1e;
+  --popover-foreground: #f5f5f5;
 
-  /* Mid violet: used for text, icons, rings and tinted fills (AA on --background). */
-  --primary: #8b6cff;
-  --primary-foreground: #ffffff;
-  /* Gradient stops for filled primary surfaces (buttons, banners); white text passes AA. */
-  --primary-from: #7457ff;
-  --primary-to: #4f35e8;
-  --secondary: #17153a;
-  --secondary-foreground: #d9d6f5;
-  --accent: #a78bfa;
-  --accent-foreground: #f5f3ff;
+  --primary: #ff6a00;
+  --primary-strong: #ff8533;
+  /* Near-black on orange (6.9:1). White on orange is 2.9:1 and fails AA. */
+  --primary-foreground: #090909;
+  --secondary: #1e1e1e;
+  --secondary-foreground: #f5f5f5;
+  --accent: #1e1e1e;
+  --accent-foreground: #f5f5f5;
 
-  --muted: #131234;
-  --muted-foreground: #9b98c4;
+  --muted: #292929;
+  --muted-foreground: #a1a1aa;
+  /* Smallest supporting text; still AA on every surface. */
+  --subtle: #8a8a8a;
+  /* 3:1 only: control outlines, disabled and decorative elements, never body text. */
+  --faint: #666666;
 
-  --success: #34d399;
-  --warning: #fbbf24;
-  --destructive: #f87171;
-  --destructive-foreground: #1a0606;
+  --success: #3fb27f;
+  --warning: #e0b341;
+  --destructive: #e5675f;
+  --destructive-foreground: #090909;
 
-  --border: #211f4b;
-  --input: #29265a;
-  --ring: #8b6cff;
+  --border: #292929;
+  --input: #666666;
+  --ring: #ff6a00;
 
-  --radius: 0.875rem;
+  /* Glow levels. */
+  --glow-soft: 0 0 12px rgb(255 106 0 / 0.12), 0 0 28px rgb(255 106 0 / 0.06);
+  --glow-interactive: 0 0 14px rgb(255 106 0 / 0.2), 0 0 32px rgb(255 106 0 / 0.1);
+  /* Ambient light: signed-in pages, and a slightly stronger one behind sign-in and setup. */
+  --glow-ambient-page: radial-gradient(56rem 26rem at 88% -6rem, rgb(255 106 0 / 0.06), transparent 70%);
+  --glow-ambient-auth: radial-gradient(44rem 34rem at 50% 46%, rgb(255 106 0 / 0.15), rgb(255 106 0 / 0.05) 45%, transparent 72%);
+  /* Light along the top edge of a highlighted panel. */
+  --glow-edge: linear-gradient(90deg, transparent, var(--primary) 30%, var(--primary-strong) 50%, var(--primary) 70%, transparent);
 }
 
 @theme inline {
@@ -53,15 +65,16 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
   --color-primary-foreground: var(--primary-foreground);
-  --color-primary-from: var(--primary-from);
-  --color-primary-to: var(--primary-to);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-subtle: var(--subtle);
+  --color-faint: var(--faint);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-destructive: var(--destructive);
@@ -70,10 +83,14 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  /* sm: badges, md: controls, lg: inner panels, xl: cards. */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+
+  --shadow-glow-soft: var(--glow-soft);
+  --shadow-glow-interactive: var(--glow-interactive);
 
   --font-sans: "Manrope Variable", ui-sans-serif, system-ui, sans-serif;
 }
@@ -87,31 +104,60 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
-    font-feature-settings: "ss01", "cv11";
-    /* Soft violet glows at the top and bottom edges of the viewport. */
-    background-image:
-      radial-gradient(60rem 28rem at 85% -10%, rgb(99 70 255 / 0.10), transparent 70%),
-      radial-gradient(70rem 22rem at 20% 115%, rgb(109 74 255 / 0.16), transparent 70%);
-    background-attachment: fixed;
   }
+  /* The solid outline carries accessibility; the glow only supports it. */
   :focus-visible {
     @apply outline-2 outline-offset-2 outline-ring;
+    box-shadow: var(--glow-interactive);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation: none !important;
+      transition: none !important;
+    }
   }
 }
 
+/* Filled primary surfaces: buttons and the active state of brand marks. */
 @utility bg-brand-gradient {
-  background-image: linear-gradient(135deg, var(--primary-from), var(--primary-to));
+  background-image: linear-gradient(180deg, var(--primary-strong), var(--primary));
 }
 
-/* Large banner surface: violet sweep fading into the card colour. */
-@utility bg-brand-banner {
-  background-image:
-    radial-gradient(40rem 12rem at 0% 0%, rgb(139 108 255 / 0.35), transparent 70%),
-    linear-gradient(100deg, #3a22c9 0%, #2a1a8f 45%, #16124a 100%);
+@utility ambient-page {
+  background-image: var(--glow-ambient-page);
+  background-repeat: no-repeat;
 }
 
-@utility shadow-glow {
-  box-shadow:
-    0 0 0 1px rgb(139 108 255 / 0.35),
-    0 8px 28px -8px rgb(116 87 255 / 0.55);
+@utility ambient-auth {
+  background-image: var(--glow-ambient-auth);
+  background-repeat: no-repeat;
+}
+
+/* The 2px orange edge marking what is active or hovered. The element must be positioned. */
+@utility edge-rail {
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: 6px;
+    left: 0;
+    width: 2px;
+    border-radius: 2px;
+    background-color: var(--primary);
+  }
+}
+
+/* A highlighted panel: edge light plus soft glow. Use on at most one panel per screen. */
+@utility panel-highlight {
+  position: relative;
+  box-shadow: var(--glow-soft);
+  &::before {
+    content: "";
+    position: absolute;
+    top: -1px;
+    inset-inline: 12px;
+    height: 1px;
+    background-image: var(--glow-edge);
+  }
 }

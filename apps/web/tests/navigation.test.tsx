@@ -12,13 +12,14 @@ const EXPECTED_ROUTES = [
   "/clients",
   "/campaigns",
   "/creative-studio",
-  "/sales",
+  "/tasks",
   "/analytics",
+  "/sales",
   "/settings",
 ];
 
 describe("navigation", () => {
-  it("defines every M0 route in the sidebar", () => {
+  it("defines every route in the sidebar", () => {
     expect(allNavItems.map((item) => item.path)).toEqual(EXPECTED_ROUTES);
   });
 
@@ -51,7 +52,7 @@ describe("navigation", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Clients" })).toBeVisible();
     expect(router.state.location.pathname).toBe("/clients");
     expect(within(nav).getByRole("link", { name: "Clients" })).toHaveAttribute("aria-current", "page");
-    expect(within(nav).getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+    expect(within(nav).getByRole("link", { name: "Overview" })).not.toHaveAttribute("aria-current");
   });
 
   it.each(allNavItems.filter((item) => !item.implemented))(
@@ -84,5 +85,25 @@ describe("navigation", () => {
 
     expect(await screen.findByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+  });
+
+  it("keeps keyboard focus inside the mobile drawer and returns it on close", async () => {
+    const user = userEvent.setup();
+    mockApi(healthyApi);
+    renderApp();
+
+    const opener = await screen.findByRole("button", { name: "Open navigation" });
+    await user.click(opener);
+    const drawer = screen.getByRole("dialog", { name: "Navigation" });
+    expect(drawer).toContainElement(document.activeElement as HTMLElement);
+
+    await user.tab({ shift: true });
+    expect(within(drawer).getByRole("link", { name: "Settings" })).toHaveFocus();
+    await user.tab();
+    expect(drawer).toContainElement(document.activeElement as HTMLElement);
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Navigation" })).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
   });
 });
